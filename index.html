@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Halo Run Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400&display=swap"
+    />
+    <link rel="stylesheet" href="hark.css" />
+    <link rel="stylesheet" href="hark-hero.css" />
+    <link rel="stylesheet" href="hark-charts.css" />
+    <style>
+      .x-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 0 4px; }
+      .x-bar__eyebrow { font: var(--type-tag); color: var(--text-secondary); margin-bottom: 4px; }
+      .x-bar h1 { font: var(--type-title); }
+      .x-bar__sub { font: var(--type-small); color: var(--text-secondary); margin-top: 4px; }
+      .x-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .x-press { cursor: pointer; }
+      .x-theme { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--stroke-primary); border-radius: 50%; background: var(--fill-primary-on); color: var(--text-primary); cursor: pointer; }
+      .x-theme:hover { box-shadow: inset 0 0 0 100px var(--hover-wash); }
+      .x-theme::before { content: ""; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; background: linear-gradient(to right, light-dark(currentColor, transparent) 50%, light-dark(transparent, currentColor) 50%); }
+      @media (pointer: coarse), (max-width: 599px) { .x-theme { width: var(--tap); height: var(--tap); } }
+
+      .x-drop { border: 1.5px dashed var(--stroke-primary); border-radius: var(--r-m); padding: 20px 22px; text-align: center; font: var(--type-small); color: var(--text-secondary); transition: background var(--dur-quick) ease; }
+      .x-drop b { color: var(--text-primary); font-weight: var(--weight-medium); }
+      .x-drop.on { border-color: var(--text-primary); color: var(--text-primary); background: var(--hover-wash); }
+      .x-drop .btn { margin-inline: 4px; vertical-align: middle; }
+
+      .x-msg { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 12px 16px; border-radius: var(--r-s); background: var(--fill-tertiary); font: var(--type-small); }
+      .x-msg[hidden] { display: none; }
+      .x-msg.is-error { box-shadow: inset 3px 0 0 var(--fill-system-red); }
+      .x-msg.is-ok { box-shadow: inset 3px 0 0 var(--fill-system-green); }
+      .x-msg__text { flex: 1 1 240px; }
+      .x-share { flex: 1 1 100%; min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid var(--stroke-primary); border-radius: var(--r-s); background: var(--fill-primary-on); color: var(--text-primary); font: 12px/1.3 "Geist Mono", ui-monospace, monospace; }
+
+      .x-runs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+      .x-runs:empty { display: none; }
+      .x-run { display: grid; gap: 12px; align-content: start; padding: 20px 22px; border-radius: var(--r-m); background: var(--fill-tertiary); }
+      .x-run__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+      .x-run h3 { font: var(--type-heading); display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; min-width: 0; }
+      .x-swatch { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--c); }
+      .x-kv { display: grid; font: var(--type-small); }
+      .x-kv div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--stroke-secondary); }
+      .x-kv div:last-child { border-bottom: 0; }
+      .x-kv dt { color: var(--text-secondary); flex: none; }
+      .x-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 0; }
+      .x-kv dd small { color: var(--text-secondary); font: var(--type-caption); }
+
+      .x-cost { display: grid; gap: 14px; padding: 18px 20px; border-radius: var(--r-m); border: 1px solid var(--stroke-secondary); background: var(--fill-tertiary); }
+      .x-cost[hidden] { display: none; }
+      .x-cost h2 { font: var(--type-label); }
+      .x-cost__row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+      .x-field { display: grid; gap: 4px; font: var(--type-caption); color: var(--text-secondary); }
+      .x-field select, .x-field input { min-height: 36px; padding: 6px 10px; border: 1px solid var(--stroke-primary); border-radius: var(--r-s); background: var(--fill-primary-on); color: var(--text-primary); font: var(--type-small); }
+      .x-field input { width: 96px; }
+      .x-costs { display: flex; flex-wrap: wrap; gap: 10px 28px; }
+      .x-costs > div { display: grid; gap: 2px; }
+      .x-costs__name { display: flex; align-items: center; gap: 8px; font: var(--type-small); color: var(--text-secondary); }
+      .x-costs__fig { font: var(--type-figure); }
+      .x-costs__calc { font: var(--type-caption); color: var(--text-secondary); }
+
+      .x-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 16px; }
+      .x-charts:empty { display: none; }
+      .x-empty { padding: 20px 22px; border-radius: var(--r-m); background: var(--fill-tertiary); font: var(--type-small); color: var(--text-secondary); text-align: center; }
+      .x-empty[hidden] { display: none; }
+
+      .x-howto { border: 1px solid var(--stroke-secondary); border-radius: var(--r-m); padding: 0 18px; font: var(--type-small); }
+      .x-howto summary { min-height: var(--tap); display: flex; align-items: center; cursor: pointer; font: var(--type-label); }
+      .x-howto ol { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 8px; color: var(--text-secondary); }
+      .x-howto code, .x-diff code { font: 12px/1.5 "Geist Mono", ui-monospace, monospace; color: var(--text-primary); overflow-wrap: anywhere; }
+
+      .x-health { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+      .x-health__label { font: var(--type-caption); color: var(--text-secondary); margin-right: 4px; }
+      .x-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: var(--r-pill); font: var(--type-tag); background: var(--fill-primary-on); color: var(--text-primary); border: 1px solid var(--stroke-secondary); }
+      .x-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--d, var(--fill-system-green)); }
+      .x-badge small { font: var(--type-caption); color: var(--text-secondary); }
+      .x-run__foot { display: flex; flex-wrap: wrap; gap: 8px; }
+
+      .x-diff { display: grid; gap: 12px; padding: 18px 20px; border-radius: var(--r-m); border: 1px solid var(--stroke-secondary); }
+      .x-diff[hidden] { display: none; }
+      .x-diff__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
+      .x-diff h2 { font: var(--type-label); }
+      .x-diff__sum { font: var(--type-small); color: var(--text-secondary); }
+      .x-diff td { overflow-wrap: anywhere; font: 12px/1.5 "Geist Mono", ui-monospace, monospace; }
+      .x-diff th .x-swatch, .x-diff td .x-swatch { display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: 0; }
+
+      .x-modal { border: 0; padding: 20px; border-radius: var(--r-l); background: var(--fill-primary-on); color: var(--text-primary); width: min(92vw, 860px); box-shadow: var(--hark-shadow); }
+      .x-modal::backdrop { background: rgb(0 0 0 / 0.45); }
+      .x-modal h2 { font: var(--type-heading); margin-bottom: 12px; }
+      .x-modal img { display: block; width: 100%; height: auto; border-radius: var(--r-s); border: 1px solid var(--stroke-secondary); }
+      .x-modal .links { margin-top: 14px; }
+      .x-modal .fineprint { margin-top: 10px; }
+
+      .x-tabs { position: sticky; top: 0; z-index: 20; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--gutter)); padding: 8px var(--gutter); background: var(--mat-regular); -webkit-backdrop-filter: var(--hark-blur); backdrop-filter: var(--hark-blur); border-bottom: 1px solid var(--stroke-secondary); }
+      .x-tabs::-webkit-scrollbar { display: none; }
+      .x-tabs a { flex: none; min-height: 36px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: var(--r-pill); font: var(--type-label); color: var(--text-secondary); text-decoration: none; white-space: nowrap; }
+      .x-tabs a:hover { background: var(--hover-wash); color: var(--text-primary); }
+      .x-tabs a[aria-current="true"] { background: var(--fill-primary); color: var(--text-primary-on); }
+      @media (pointer: coarse), (max-width: 599px) { .x-tabs a { min-height: var(--tap); } }
+      .x-ov { display: grid; gap: 16px; min-width: 0; scroll-margin-top: 72px; }
+      .x-sec-empty { padding: 20px 22px; border-radius: var(--r-m); background: var(--fill-tertiary); font: var(--type-small); color: var(--text-secondary); text-align: center; }
+
+      .x-player { display: grid; gap: 14px; padding: 16px 20px; border-radius: var(--r-m); border: 1px solid var(--stroke-secondary); }
+      .x-player__row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+      .x-play { min-width: 96px; justify-content: center; }
+      .x-seg { display: inline-flex; flex: none; border: 1px solid var(--stroke-primary); border-radius: var(--r-pill); padding: 2px; }
+      .x-seg button { min-height: 32px; min-width: 44px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: none; color: var(--text-secondary); font: var(--type-label); cursor: pointer; white-space: nowrap; }
+      .x-seg button:hover { color: var(--text-primary); }
+      .x-seg button[aria-pressed="true"] { background: var(--fill-primary); color: var(--text-primary-on); }
+      @media (pointer: coarse), (max-width: 599px) { .x-seg button { min-height: var(--tap); } }
+      .x-scrub { position: relative; flex: 1 1 260px; min-width: 0; padding-bottom: 10px; }
+      .x-scrub input { display: block; width: 100%; min-height: var(--tap); margin: 0; accent-color: var(--text-primary); cursor: pointer; }
+      .x-marks { position: absolute; left: 8px; right: 8px; bottom: 0; height: 8px; pointer-events: none; }
+      .x-marks i { position: absolute; top: 0; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--c); }
+      .x-player__hint { font: var(--type-caption); color: var(--text-secondary); }
+
+      .x-readout { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr); gap: 16px 32px; align-items: center; padding: 22px 24px; border-radius: var(--r-l); background: var(--fill-tertiary); }
+      .x-readout__label { font: var(--type-tag); color: var(--text-secondary); }
+      .x-readout__step { font: var(--type-display); font-variant-numeric: tabular-nums; line-height: 1.05; }
+      .x-readout__of { font: var(--type-small); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+      .x-bar2 { height: 4px; margin-top: 10px; border-radius: var(--r-pill); background: var(--stroke-secondary); overflow: hidden; }
+      .x-bar2 span { display: block; height: 100%; background: var(--text-primary); }
+      .x-live { display: grid; min-width: 0; }
+      .x-live__row { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 6px 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--stroke-secondary); }
+      .x-live__row:last-child { border-bottom: 0; }
+      .x-live__name { display: flex; align-items: center; gap: 8px; font: var(--type-label); min-width: 0; overflow-wrap: anywhere; }
+      .x-live__cell { display: grid; gap: 1px; min-width: 0; }
+      .x-live__cell small { font: var(--type-caption); color: var(--text-secondary); }
+      .x-live__cell b { font: var(--type-heading); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      @media (max-width: 599px) {
+        .x-readout { grid-template-columns: 1fr; padding: 18px; }
+        .x-live__row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .x-live__name { grid-column: 1 / -1; }
+        .x-live__cell b { font: var(--type-label); }
+      }
+
+      .x-toasts { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 60; display: grid; gap: 8px; width: min(92vw, 380px); pointer-events: none; }
+      .x-toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--r-s); background: var(--fill-primary); color: var(--text-primary-on); font: var(--type-small); box-shadow: var(--hark-shadow); animation: x-pop var(--dur-quick) var(--ease-out) both; transition: opacity var(--dur-quick) ease, transform var(--dur-quick) ease; }
+      .x-toast i { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px var(--text-primary-on); }
+      .x-toast b { font-weight: var(--weight-medium); }
+      .x-toast small { display: block; font: var(--type-caption); }
+      .x-toast.is-out { opacity: 0; transform: translateY(6px); }
+      @keyframes x-pop { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
+      @media (prefers-reduced-motion: reduce) { .x-toast { animation: none; transition: none; } }
+
+      .x-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+      .x-doc { display: grid; gap: 14px; align-content: start; padding: 20px 22px; border-radius: var(--r-m); background: var(--fill-tertiary); }
+      .x-doc__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+      .x-doc h3 { font: var(--type-heading); display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; min-width: 0; }
+      .x-doc__reason { font: var(--type-small); color: var(--text-secondary); margin-top: 6px; }
+      .x-grade { flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font: var(--type-title); font-weight: var(--weight-medium); background: var(--fill-primary); color: var(--text-primary-on); box-shadow: 0 0 0 3px var(--fill-tertiary), 0 0 0 5px var(--d); }
+      .x-doc ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; font: var(--type-body); }
+      .x-doc li { position: relative; padding-left: 18px; }
+      .x-doc li::before { content: ""; position: absolute; left: 0; top: 0.6em; width: 7px; height: 7px; border-radius: 50%; background: var(--d); }
+
+      .x-trophy { font-size: 1.15em; margin-right: 4px; }
+      .x-save { display: grid; gap: 10px; align-content: start; padding: 20px 22px; border-radius: var(--r-m); background: var(--fill-tertiary); }
+      .x-save h3 { font: var(--type-label); display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; min-width: 0; }
+      .x-save__fig { font: var(--type-display); line-height: 1.1; }
+      .x-save__fig small { font: var(--type-small); color: var(--text-secondary); margin-left: 6px; }
+      .x-save p { font: var(--type-body); }
+      .x-save .x-kv { margin-top: 4px; }
+    </style>
+  </head>
+  <body>
+    <div class="page" id="top">
+      <header class="x-bar">
+        <div>
+          <p class="x-bar__eyebrow">White Circle · Halo post-training</p>
+          <h1>Halo Run Dashboard</h1>
+          <p class="x-bar__sub">Read, compare and share Halo post-training runs.</p>
+        </div>
+        <div class="x-actions">
+          <button class="btn x-press" id="demo" type="button">Load demo runs</button>
+          <button class="btn x-press" id="share" type="button">Copy share link</button>
+          <button class="btn x-press" id="clear" type="button">Clear</button>
+          <button class="x-theme" id="theme-btn" type="button" aria-label="Switch to dark theme"></button>
+        </div>
+      </header>
+      <nav class="x-tabs" id="tabs" aria-label="Sections">
+        <a href="#overview">Overview</a><a href="#replay">Replay</a><a href="#doctor">Doctor</a><a href="#arena">Arena</a><a href="#savings">Halo Savings</a>
+      </nav>
+      <main class="main">
+        <div class="x-ov" id="overview">
+        <div class="x-drop" id="drop">
+          Drop a Halo run's <b>trainer_state.json</b> and its <b>.yaml</b> config here, or
+          <button class="btn x-press" id="browse" type="button">Browse files</button>
+          <input type="file" id="file" multiple accept=".json,.yaml,.yml" hidden />
+          <br />Files with the same name merge into one run. Nothing leaves your browser.
+        </div>
+        <details class="x-howto">
+          <summary>How to use with your own Halo run</summary>
+          <ol>
+            <li>Train with Halo, for example <code>halo launch sft examples/sft/qwen3/qwen3-4b-ultrachat-lora.yaml</code></li>
+            <li>Drop <code>&lt;output_dir&gt;/checkpoint-*/trainer_state.json</code> and the YAML here.</li>
+            <li>Give both files the same base name (say <code>my-run.json</code> and <code>my-run.yaml</code>) so they merge into one run.</li>
+          </ol>
+        </details>
+        <div class="x-msg" id="msg" role="status" aria-live="polite" hidden></div>
+        <div class="x-runs" id="runs"></div>
+        <p class="x-empty" id="empty" hidden>No runs loaded. Drop files above or load the demo runs.</p>
+        <section class="x-cost" id="costbox" aria-label="Cost estimate" hidden>
+          <h2>Cost estimate per run</h2>
+          <div class="x-cost__row">
+            <label class="x-field">GPU type<select id="gpu"></select></label>
+            <label class="x-field">GPUs<input id="ngpu" type="number" min="1" value="8" /></label>
+            <label class="x-field">$ per GPU-hour<input id="rate" type="number" min="0" step="0.01" /></label>
+          </div>
+          <div class="x-costs" id="costout"></div>
+          <p class="fineprint">Runtime hours × GPUs × rate. Example on-demand rates; edit to match your provider.</p>
+        </section>
+        <section class="x-diff" id="diffbox" aria-label="Config diff" hidden>
+          <div class="x-diff__head">
+            <div><h2>Config diff</h2><p class="x-diff__sum" id="diffsum"></p></div>
+            <button class="btn x-press" type="button" id="diffall" aria-pressed="false">Show all keys</button>
+          </div>
+          <div class="table-wrap"><table id="difftable"></table></div>
+        </section>
+        </div>
+        <section class="section" id="replay">
+          <div class="head">
+            <div>
+              <p class="head__eyebrow">Run Replay</p>
+              <h2>Watch every run train again, step by step.</h2>
+            </div>
+            <p class="head__sub">All runs move in sync by step. Toasts flag the moments that matter.</p>
+          </div>
+          <div class="x-player">
+            <div class="x-player__row">
+              <button class="btn x-press x-play" id="rp-play" type="button" aria-label="Play replay">▶ Play</button>
+              <div class="x-seg" role="group" aria-label="Replay speed">
+                <button type="button" data-speed="1" aria-pressed="true">1×</button><button type="button" data-speed="2" aria-pressed="false">2×</button><button type="button" data-speed="4" aria-pressed="false">4×</button>
+              </div>
+              <div class="x-scrub">
+                <input type="range" id="rp-scrub" min="0" max="0" step="1" value="0" aria-label="Replay step" />
+                <div class="x-marks" id="rp-marks" aria-hidden="true"></div>
+              </div>
+            </div>
+            <p class="x-player__hint">Dots under the timeline mark events. Drag to jump to any step.</p>
+          </div>
+          <div class="x-readout" id="rp-readout" aria-live="off"></div>
+          <div class="x-charts" id="charts"></div>
+        </section>
+        <section class="section" id="doctor">
+          <div class="head">
+            <div>
+              <p class="head__eyebrow">Run Doctor</p>
+              <h2>A plain-English check-up for each run.</h2>
+            </div>
+            <p class="head__sub">Fixed rules over log_history and the YAML. No AI calls, same answer every time.</p>
+          </div>
+          <div class="x-grid" id="docout"></div>
+          <details class="x-howto">
+            <summary>How the grade works</summary>
+            <ol>
+              <li>Every run starts at <b>A</b> and drops a letter per issue, down to <b>D</b>.</li>
+              <li>One letter each: overfitting (last eval loss over 5% above its best while train loss fell), a loss spike (over 30% above the median of the previous 5 losses), a grad norm spike (over 3× its running median), loss falling less than 10%, reward accuracy under 60%.</li>
+              <li>Two letters each: NaN or Inf values, or loss rising overall.</li>
+              <li>"Still dropping" means the mean of the last 15% of logged losses is over 1% below the 15% before it. Warmup ends at the learning-rate peak.</li>
+            </ol>
+          </details>
+        </section>
+        <section class="section" id="arena">
+          <div class="head">
+            <div>
+              <p class="head__eyebrow">Run Arena</p>
+              <h2>Which run learned the most per dollar.</h2>
+            </div>
+            <p class="head__sub">Learning per dollar = % loss drop ÷ estimated cost. Ties go to the lower best eval loss.</p>
+          </div>
+          <div id="arenaout"></div>
+          <p class="fineprint">Cost uses the current cost settings in Overview; change the GPU, count or rate and the ranking updates.</p>
+        </section>
+        <section class="section" id="savings">
+          <div class="head">
+            <div>
+              <p class="head__eyebrow">Halo Savings</p>
+              <h2>What the same runs would cost without Halo.</h2>
+            </div>
+            <div class="x-seg" role="group" aria-label="Compare against">
+              <button type="button" data-vs="trl" aria-pressed="true">vs TRL 3.82×</button><button type="button" data-vs="mb" aria-pressed="false">vs Megatron Bridge 3.57×</button>
+            </div>
+          </div>
+          <div id="savetotal"></div>
+          <div class="x-grid" id="saveout"></div>
+          <p class="fineprint">Speedups are White Circle's published benchmark figures for specific models; your real saving will vary. TRL: 3.82× on gpt-oss-20b at 8k tokens. Megatron Bridge: 3.57× on Gemma 4 at 16k tokens. Runtime × speedup, costed with the current cost settings.</p>
+        </section>
+      </main>
+      <div class="x-toasts" id="toasts" role="status" aria-live="polite"></div>
+      <dialog class="x-modal" id="cardmodal" aria-labelledby="cardmodal-title">
+        <h2 id="cardmodal-title">Results card</h2>
+        <div id="cardimgbox"></div>
+        <p class="fineprint">On phone: long-press the image and choose Save / Download image. On desktop: right-click → Save image as.</p>
+        <div class="links">
+          <button class="btn x-press" type="button" id="carddl">Download PNG</button>
+          <button class="btn x-press" type="button" id="cardclose">Close</button>
+        </div>
+        <p class="fineprint" id="cardmsg" role="status" aria-live="polite" hidden></p>
+        <p class="fineprint">1200 × 630, sized for a post on X. Cost uses the current cost settings.</p>
+      </dialog>
+      <footer class="foot">
+        <p>Open-source prototype for the White Circle Halo competition · reads the trainer_state.json log_history Halo writes at each checkpoint · Demo runs are synthetic sample data.</p>
+        <p>Made by Mohammad Afif Bin Mohd Saberi · Halo competition, Best use of Lovable track.</p>
+        <a class="badge" href="https://hark.com/" target="_blank" rel="noopener"><span class="hark-mark"></span><span>built by hark</span></a>
+      </footer>
+    </div>
+    <script src="hark.js"></script>
+    <script src="chart.js"></script>
+    <script src="datalabels.js"></script>
+    <script src="hark-charts.js"></script>
+<script>
+const SAMPLES=[{"name":"qwen3-4b-sft-lora","state":{"global_step":1000,"max_steps":1000,"num_train_epochs":1,"log_history":[{"step":10,"epoch":0.01,"learning_rate":1.9995065603657317e-05,"grad_norm":1.7977,"num_input_tokens_seen":299314,"loss":2.2345},{"step":20,"epoch":0.02,"learning_rate":3.9960534568565436e-05,"grad_norm":1.7264,"num_input_tokens_seen":602584,"loss":2.1738},{"step":30,"epoch":0.03,"learning_rate":5.9866858938092404e-05,"grad_norm":1.7205,"num_input_tokens_seen":918848,"loss":2.1107},{"step":40,"epoch":0.04,"learning_rate":7.968458805257913e-05,"grad_norm":1.6908,"num_input_tokens_seen":1214689,"loss":2.1042},{"step":50,"epoch":0.05,"learning_rate":9.938441702975689e-05,"grad_norm":1.574,"num_input_tokens_seen":1534579,"loss":2.0726},{"step":60,"epoch":0.06,"learning_rate":0.00011893723504372133,"grad_norm":1.5639,"num_input_tokens_seen":1853135,"loss":2.0808},{"step":70,"epoch":0.07,"learning_rate":0.0001383141733357123,"grad_norm":1.5122,"num_input_tokens_seen":2177585,"loss":1.9764},{"step":80,"epoch":0.08,"learning_rate":0.0001574866528902905,"grad_norm":1.572,"num_input_tokens_seen":2490238,"loss":1.9749},{"step":90,"epoch":0.09,"learning_rate":0.00017642643171092488,"grad_norm":1.49,"num_input_tokens_seen":2792247,"loss":1.9176},{"step":100,"epoch":0.1,"learning_rate":0.00019510565162951537,"grad_norm":1.462,"num_input_tokens_seen":3094423,"loss":1.9266},{"step":110,"epoch":0.11,"learning_rate":0.00019408807689542257,"grad_norm":1.4124,"num_input_tokens_seen":3396973,"loss":1.8769},{"step":120,"epoch":0.12,"learning_rate":0.00019297764858882514,"grad_norm":1.3902,"num_input_tokens_seen":3706945,"loss":1.8344},{"step":130,"epoch":0.13,"learning_rate":0.00019177546256839812,"grad_norm":1.3894,"num_input_tokens_seen":4029303,"loss":1.8581},{"step":140,"epoch":0.14,"learning_rate":0.00019048270524660196,"grad_norm":1.4063,"num_input_tokens_seen":4330307,"loss":1.8502},{"step":150,"epoch":0.15,"learning_rate":0.0001891006524188368,"grad_norm":1.3142,"num_input_tokens_seen":4629180,"loss":1.8146},{"step":160,"epoch":0.16,"learning_rate":0.00018763066800438636,"grad_norm":1.3491,"num_input_tokens_seen":4947397,"loss":1.7668},{"step":170,"epoch":0.17,"learning_rate":0.0001860742027003944,"grad_norm":1.2977,"num_input_tokens_seen":5269507,"loss":1.7341},{"step":180,"epoch":0.18,"learning_rate":0.00018443279255020152,"grad_norm":1.2947,"num_input_tokens_seen":5583673,"loss":1.755},{"step":190,"epoch":0.19,"learning_rate":0.00018270805742745617,"grad_norm":1.2417,"num_input_tokens_seen":5895142,"loss":1.6682},{"step":200,"epoch":0.2,"learning_rate":0.00018090169943749476,"grad_norm":1.2395,"num_input_tokens_seen":6198008,"loss":1.6773},{"step":200,"epoch":0.2,"eval_loss":1.7373},{"step":210,"epoch":0.21,"learning_rate":0.00017901550123756904,"grad_norm":1.1922,"num_input_tokens_seen":6498589,"loss":1.6797},{"step":220,"epoch":0.22,"learning_rate":0.00017705132427757892,"grad_norm":1.1529,"num_input_tokens_seen":6815603,"loss":1.6385},{"step":230,"epoch":0.23,"learning_rate":0.00017501110696304596,"grad_norm":1.1719,"num_input_tokens_seen":7127175,"loss":1.6255},{"step":240,"epoch":0.24,"learning_rate":0.00017289686274214118,"grad_norm":1.1222,"num_input_tokens_seen":7434973,"loss":1.5672},{"step":250,"epoch":0.25,"learning_rate":0.00017071067811865476,"grad_norm":1.1232,"num_input_tokens_seen":7731310,"loss":1.6251},{"step":260,"epoch":0.26,"learning_rate":0.00016845471059286887,"grad_norm":1.0724,"num_input_tokens_seen":8045660,"loss":1.5421},{"step":270,"epoch":0.27,"learning_rate":0.00016613118653236518,"grad_norm":1.1119,"num_input_tokens_seen":8357029,"loss":1.5727},{"step":280,"epoch":0.28,"learning_rate":0.000163742398974869,"grad_norm":1.0809,"num_input_tokens_seen":8669623,"loss":1.5127},{"step":290,"epoch":0.29,"learning_rate":0.00016129070536529766,"grad_norm":1.0717,"num_input_tokens_seen":8981371,"loss":1.5239},{"step":300,"epoch":0.3,"learning_rate":0.00015877852522924732,"grad_norm":0.9855,"num_input_tokens_seen":9291327,"loss":1.5055},{"step":310,"epoch":0.31,"learning_rate":0.00015620833778521307,"grad_norm":0.9416,"num_input_tokens_seen":9617602,"loss":1.5088},{"step":320,"epoch":0.32,"learning_rate":0.00015358267949789966,"grad_norm":1.0126,"num_input_tokens_seen":9939400,"loss":1.4903},{"step":330,"epoch":0.33,"learning_rate":0.00015090414157503714,"grad_norm":0.9592,"num_input_tokens_seen":10260826,"loss":1.4613},{"step":340,"epoch":0.34,"learning_rate":0.00014817536741017152,"grad_norm":0.8967,"num_input_tokens_seen":10569700,"loss":1.4717},{"step":350,"epoch":0.35,"learning_rate":0.00014539904997395468,"grad_norm":0.8953,"num_input_tokens_seen":10883290,"loss":1.4286},{"step":360,"epoch":0.36,"learning_rate":0.00014257792915650728,"grad_norm":0.8955,"num_input_tokens_seen":11194092,"loss":1.4025},{"step":370,"epoch":0.37,"learning_rate":0.0001397147890634781,"grad_norm":0.9071,"num_input_tokens_seen":11506649,"loss":1.4107},{"step":380,"epoch":0.38,"learning_rate":0.0001368124552684678,"grad_norm":0.8329,"num_input_tokens_seen":11816573,"loss":1.3673},{"step":390,"epoch":0.39,"learning_rate":0.00013387379202452917,"grad_norm":0.8742,"num_input_tokens_seen":12117292,"loss":1.4055},{"step":400,"epoch":0.4,"learning_rate":0.00013090169943749476,"grad_norm":0.8815,"num_input_tokens_seen":12438367,"loss":1.3899},{"step":400,"epoch":0.4,"eval_loss":1.4499},{"step":410,"epoch":0.41,"learning_rate":0.00012789911060392294,"grad_norm":0.8724,"num_input_tokens_seen":12741645,"loss":1.3668},{"step":420,"epoch":0.42,"learning_rate":0.00012486898871648546,"grad_norm":0.7766,"num_input_tokens_seen":13039284,"loss":1.3027},{"step":430,"epoch":0.43,"learning_rate":0.00012181432413965428,"grad_norm":0.7869,"num_input_tokens_seen":13358955,"loss":1.2993},{"step":440,"epoch":0.44,"learning_rate":0.00011873813145857246,"grad_norm":0.7837,"num_input_tokens_seen":13674341,"loss":1.2854},{"step":450,"epoch":0.45,"learning_rate":0.0001156434465040231,"grad_norm":0.7897,"num_input_tokens_seen":13974483,"loss":1.2828},{"step":460,"epoch":0.46,"learning_rate":0.00011253332335643043,"grad_norm":0.7961,"num_input_tokens_seen":14278338,"loss":1.2956},{"step":470,"epoch":0.47,"learning_rate":0.00010941083133185143,"grad_norm":0.7606,"num_input_tokens_seen":14583801,"loss":1.2513},{"step":480,"epoch":0.48,"learning_rate":0.00010627905195293135,"grad_norm":0.7439,"num_input_tokens_seen":14891380,"loss":1.2549},{"step":490,"epoch":0.49,"learning_rate":0.00010314107590781284,"grad_norm":0.7806,"num_input_tokens_seen":15189856,"loss":1.2714},{"step":500,"epoch":0.5,"learning_rate":0.0001,"grad_norm":0.7403,"num_input_tokens_seen":15491620,"loss":1.2869},{"step":510,"epoch":0.51,"learning_rate":9.685892409218717e-05,"grad_norm":0.6709,"num_input_tokens_seen":15787214,"loss":1.2245},{"step":520,"epoch":0.52,"learning_rate":9.37209480470687e-05,"grad_norm":0.6748,"num_input_tokens_seen":16105681,"loss":1.2606},{"step":530,"epoch":0.53,"learning_rate":9.058916866814858e-05,"grad_norm":0.7032,"num_input_tokens_seen":16422815,"loss":1.2136},{"step":540,"epoch":0.54,"learning_rate":8.746667664356959e-05,"grad_norm":0.7186,"num_input_tokens_seen":16749695,"loss":1.2292},{"step":550,"epoch":0.55,"learning_rate":8.435655349597692e-05,"grad_norm":0.6941,"num_input_tokens_seen":17051921,"loss":1.2117},{"step":560,"epoch":0.56,"learning_rate":8.126186854142755e-05,"grad_norm":0.652,"num_input_tokens_seen":17365702,"loss":1.2229},{"step":570,"epoch":0.57,"learning_rate":7.818567586034575e-05,"grad_norm":0.6406,"num_input_tokens_seen":17662541,"loss":1.2425},{"step":580,"epoch":0.58,"learning_rate":7.513101128351454e-05,"grad_norm":0.6325,"num_input_tokens_seen":17986142,"loss":1.2266},{"step":590,"epoch":0.59,"learning_rate":7.210088939607707e-05,"grad_norm":0.6871,"num_input_tokens_seen":18291224,"loss":1.2104},{"step":600,"epoch":0.6,"learning_rate":6.909830056250527e-05,"grad_norm":0.6099,"num_input_tokens_seen":18599773,"loss":1.1448},{"step":600,"epoch":0.6,"eval_loss":1.2048},{"step":610,"epoch":0.61,"learning_rate":6.612620797547087e-05,"grad_norm":0.5802,"num_input_tokens_seen":18923479,"loss":1.2031},{"step":620,"epoch":0.62,"learning_rate":6.318754473153221e-05,"grad_norm":0.6254,"num_input_tokens_seen":19249920,"loss":1.1448},{"step":630,"epoch":0.63,"learning_rate":6.028521093652193e-05,"grad_norm":0.6579,"num_input_tokens_seen":19573268,"loss":1.1812},{"step":640,"epoch":0.64,"learning_rate":5.7422070843492734e-05,"grad_norm":0.5906,"num_input_tokens_seen":19884855,"loss":1.1466},{"step":650,"epoch":0.65,"learning_rate":5.4600950026045326e-05,"grad_norm":0.6128,"num_input_tokens_seen":20186509,"loss":1.1476},{"step":660,"epoch":0.66,"learning_rate":5.1824632589828505e-05,"grad_norm":0.5485,"num_input_tokens_seen":20487782,"loss":1.1605},{"step":670,"epoch":0.67,"learning_rate":4.909585842496287e-05,"grad_norm":0.5809,"num_input_tokens_seen":20792396,"loss":1.1277},{"step":680,"epoch":0.68,"learning_rate":4.641732050210036e-05,"grad_norm":0.614,"num_input_tokens_seen":21115869,"loss":1.0977},{"step":690,"epoch":0.69,"learning_rate":4.3791662214786934e-05,"grad_norm":0.55,"num_input_tokens_seen":21417362,"loss":1.17},{"step":700,"epoch":0.7,"learning_rate":4.12214747707527e-05,"grad_norm":0.5446,"num_input_tokens_seen":21737922,"loss":1.103},{"step":710,"epoch":0.71,"learning_rate":3.8709294634702376e-05,"grad_norm":0.588,"num_input_tokens_seen":22054935,"loss":1.1556},{"step":720,"epoch":0.72,"learning_rate":3.6257601025131026e-05,"grad_norm":0.5862,"num_input_tokens_seen":22361114,"loss":1.1311},{"step":730,"epoch":0.73,"learning_rate":3.3868813467634793e-05,"grad_norm":0.5904,"num_input_tokens_seen":22671902,"loss":1.0903},{"step":740,"epoch":0.74,"learning_rate":3.1545289407131164e-05,"grad_norm":0.4943,"num_input_tokens_seen":22990586,"loss":1.0805},{"step":750,"epoch":0.75,"learning_rate":2.9289321881345254e-05,"grad_norm":0.5013,"num_input_tokens_seen":23315349,"loss":1.1232},{"step":760,"epoch":0.76,"learning_rate":2.7103137257858834e-05,"grad_norm":0.5585,"num_input_tokens_seen":23629929,"loss":1.0877},{"step":770,"epoch":0.77,"learning_rate":2.4988893036954043e-05,"grad_norm":0.4979,"num_input_tokens_seen":23935991,"loss":1.1234},{"step":780,"epoch":0.78,"learning_rate":2.2948675722421086e-05,"grad_norm":0.5588,"num_input_tokens_seen":24250695,"loss":1.121},{"step":790,"epoch":0.79,"learning_rate":2.098449876243096e-05,"grad_norm":0.5133,"num_input_tokens_seen":24550042,"loss":1.0544},{"step":800,"epoch":0.8,"learning_rate":1.9098300562505266e-05,"grad_norm":0.4603,"num_input_tokens_seen":24846236,"loss":1.1115},{"step":800,"epoch":0.8,"eval_loss":1.1715},{"step":810,"epoch":0.81,"learning_rate":1.7291942572543828e-05,"grad_norm":0.5308,"num_input_tokens_seen":25166973,"loss":1.0658},{"step":820,"epoch":0.82,"learning_rate":1.5567207449798495e-05,"grad_norm":0.5213,"num_input_tokens_seen":25482043,"loss":1.0651},{"step":830,"epoch":0.83,"learning_rate":1.3925797299605647e-05,"grad_norm":0.4607,"num_input_tokens_seen":25795659,"loss":1.0379},{"step":840,"epoch":0.84,"learning_rate":1.2369331995613643e-05,"grad_norm":0.5228,"num_input_tokens_seen":26099311,"loss":1.0731},{"step":850,"epoch":0.85,"learning_rate":1.0899347581163221e-05,"grad_norm":0.4749,"num_input_tokens_seen":26424535,"loss":1.0468},{"step":860,"epoch":0.86,"learning_rate":9.517294753398064e-06,"grad_norm":0.5075,"num_input_tokens_seen":26745236,"loss":1.0224},{"step":870,"epoch":0.87,"learning_rate":8.224537431601886e-06,"grad_norm":0.4296,"num_input_tokens_seen":27062116,"loss":1.0275},{"step":880,"epoch":0.88,"learning_rate":7.022351411174855e-06,"grad_norm":0.4202,"num_input_tokens_seen":27386030,"loss":1.0344},{"step":890,"epoch":0.89,"learning_rate":5.911923104577466e-06,"grad_norm":0.4542,"num_input_tokens_seen":27713322,"loss":1.0215},{"step":900,"epoch":0.9,"learning_rate":4.8943483704846475e-06,"grad_norm":0.4322,"num_input_tokens_seen":28013719,"loss":1.0689},{"step":910,"epoch":0.91,"learning_rate":3.970631432305694e-06,"grad_norm":0.4953,"num_input_tokens_seen":28312001,"loss":1.0368},{"step":920,"epoch":0.92,"learning_rate":3.1416838871368924e-06,"grad_norm":0.4913,"num_input_tokens_seen":28638706,"loss":1.0274},{"step":930,"epoch":0.93,"learning_rate":2.4083238061252678e-06,"grad_norm":0.4444,"num_input_tokens_seen":28941922,"loss":1.0092},{"step":940,"epoch":0.94,"learning_rate":1.771274927131128e-06,"grad_norm":0.397,"num_input_tokens_seen":29258200,"loss":0.9995},{"step":950,"epoch":0.95,"learning_rate":1.231165940486234e-06,"grad_norm":0.4191,"num_input_tokens_seen":29585310,"loss":1.0439},{"step":960,"epoch":0.96,"learning_rate":7.885298685522235e-07,"grad_norm":0.4174,"num_input_tokens_seen":29894962,"loss":0.9987},{"step":970,"epoch":0.97,"learning_rate":4.438035396920004e-07,"grad_norm":0.4797,"num_input_tokens_seen":30219804,"loss":1.0689},{"step":980,"epoch":0.98,"learning_rate":1.973271571728441e-07,"grad_norm":0.401,"num_input_tokens_seen":30518365,"loss":1.0385},{"step":990,"epoch":0.99,"learning_rate":4.934396342684e-08,"grad_norm":0.4305,"num_input_tokens_seen":30845388,"loss":1.0419},{"step":1000,"epoch":1.0,"learning_rate":0.0,"grad_norm":0.399,"num_input_tokens_seen":31161987,"loss":1.028},{"step":1000,"epoch":1.0,"eval_loss":1.088},{"step":1000,"train_runtime":2100.0,"train_samples_per_second":15.238,"train_loss":1.3694}]},"yaml":"model_name_or_path: Qwen/Qwen3-4B\ndataset:\n- HuggingFaceH4/ultrachat_200k@train_sft\nuse_peft: true\nlora_r: 16\nlora_alpha: 32\npacking: true\nmax_length: 8192\nper_device_train_batch_size: 4\ngradient_accumulation_steps: 1\nlearning_rate: 2.0e-04\nlr_scheduler_type: cosine\nwarmup_steps: 100\nnum_train_epochs: 1.0\n"},{"name":"qwen3-4b-dpo","state":{"global_step":600,"max_steps":600,"num_train_epochs":1,"log_history":[{"step":10,"epoch":0.0167,"learning_rate":4.996573836886434e-08,"grad_norm":1.8077,"num_input_tokens_seen":326239,"loss":0.8908,"rewards/accuracies":0.4927,"rewards/margins":0.1655},{"step":20,"epoch":0.0333,"learning_rate":9.972609476841366e-08,"grad_norm":1.7438,"num_input_tokens_seen":645267,"loss":0.884,"rewards/accuracies":0.541,"rewards/margins":0.2148},{"step":30,"epoch":0.05,"learning_rate":1.4907662554463532e-07,"grad_norm":1.6575,"num_input_tokens_seen":959224,"loss":0.8702,"rewards/accuracies":0.5445,"rewards/margins":0.3301},{"step":40,"epoch":0.0667,"learning_rate":1.9781476007338056e-07,"grad_norm":1.7022,"num_input_tokens_seen":1286734,"loss":0.8565,"rewards/accuracies":0.5632,"rewards/margins":0.3281},{"step":50,"epoch":0.0833,"learning_rate":2.457407282861335e-07,"grad_norm":1.5765,"num_input_tokens_seen":1582823,"loss":0.832,"rewards/accuracies":0.5707,"rewards/margins":0.4366},{"step":60,"epoch":0.1,"learning_rate":2.92658477444273e-07,"grad_norm":1.5936,"num_input_tokens_seen":1906958,"loss":0.8186,"rewards/accuracies":0.5802,"rewards/margins":0.4486},{"step":70,"epoch":0.1167,"learning_rate":3.383765746370103e-07,"grad_norm":1.5229,"num_input_tokens_seen":2212524,"loss":0.797,"rewards/accuracies":0.6398,"rewards/margins":0.6592},{"step":80,"epoch":0.1333,"learning_rate":3.8270909152852013e-07,"grad_norm":1.5675,"num_input_tokens_seen":2513394,"loss":0.7963,"rewards/accuracies":0.6373,"rewards/margins":0.7835},{"step":90,"epoch":0.15,"learning_rate":4.254764679423827e-07,"grad_norm":1.5267,"num_input_tokens_seen":2833305,"loss":0.7524,"rewards/accuracies":0.6649,"rewards/margins":0.8699},{"step":100,"epoch":0.1667,"learning_rate":4.665063509461096e-07,"grad_norm":1.4936,"num_input_tokens_seen":3133498,"loss":0.7573,"rewards/accuracies":0.646,"rewards/margins":0.8565},{"step":110,"epoch":0.1833,"learning_rate":4.59667641986356e-07,"grad_norm":1.4818,"num_input_tokens_seen":3444467,"loss":0.7282,"rewards/accuracies":0.6801,"rewards/margins":0.8917},{"step":120,"epoch":0.2,"learning_rate":4.5225424859373684e-07,"grad_norm":1.4512,"num_input_tokens_seen":3768308,"loss":0.7102,"rewards/accuracies":0.6756,"rewards/margins":1.0731},{"step":130,"epoch":0.2167,"learning_rate":4.442864903642427e-07,"grad_norm":1.3825,"num_input_tokens_seen":4086937,"loss":0.6807,"rewards/accuracies":0.6719,"rewards/margins":1.0949},{"step":140,"epoch":0.2333,"learning_rate":4.3578620636934857e-07,"grad_norm":1.3978,"num_input_tokens_seen":4387291,"loss":0.6688,"rewards/accuracies":0.7176,"rewards/margins":1.0806},{"step":150,"epoch":0.25,"learning_rate":4.2677669529663686e-07,"grad_norm":1.3516,"num_input_tokens_seen":4713574,"loss":0.6688,"rewards/accuracies":0.7041,"rewards/margins":1.2107},{"step":160,"epoch":0.2667,"learning_rate":4.172826515897145e-07,"grad_norm":1.2867,"num_input_tokens_seen":5027751,"loss":0.6373,"rewards/accuracies":0.7134,"rewards/margins":1.3269},{"step":170,"epoch":0.2833,"learning_rate":4.0733009776245937e-07,"grad_norm":1.2382,"num_input_tokens_seen":5343087,"loss":0.6607,"rewards/accuracies":0.7356,"rewards/margins":1.3793},{"step":180,"epoch":0.3,"learning_rate":3.9694631307311825e-07,"grad_norm":1.2809,"num_input_tokens_seen":5644270,"loss":0.6022,"rewards/accuracies":0.7401,"rewards/margins":1.3082},{"step":190,"epoch":0.3167,"learning_rate":3.861597587537567e-07,"grad_norm":1.2704,"num_input_tokens_seen":5946608,"loss":0.5926,"rewards/accuracies":0.7409,"rewards/margins":1.4783},{"step":200,"epoch":0.3333,"learning_rate":3.75e-07,"grad_norm":1.1808,"num_input_tokens_seen":6249543,"loss":0.6271,"rewards/accuracies":0.7432,"rewards/margins":1.5031},{"step":200,"epoch":0.3333,"eval_loss":0.6871},{"step":210,"epoch":0.35,"learning_rate":3.634976249348867e-07,"grad_norm":1.1736,"num_input_tokens_seen":6545499,"loss":0.573,"rewards/accuracies":0.7661,"rewards/margins":1.4268},{"step":220,"epoch":0.3667,"learning_rate":3.5168416076895005e-07,"grad_norm":1.118,"num_input_tokens_seen":6871690,"loss":0.5952,"rewards/accuracies":0.7346,"rewards/margins":1.5102},{"step":230,"epoch":0.3833,"learning_rate":3.39591987386325e-07,"grad_norm":1.1098,"num_input_tokens_seen":7193254,"loss":0.5516,"rewards/accuracies":0.7822,"rewards/margins":1.5834},{"step":240,"epoch":0.4,"learning_rate":3.272542485937368e-07,"grad_norm":1.1722,"num_input_tokens_seen":7489581,"loss":0.5391,"rewards/accuracies":0.7499,"rewards/margins":1.6209},{"step":250,"epoch":0.4167,"learning_rate":3.1470476127563023e-07,"grad_norm":1.1271,"num_input_tokens_seen":7804653,"loss":0.5267,"rewards/accuracies":0.7747,"rewards/margins":1.6024},{"step":260,"epoch":0.4333,"learning_rate":3.0197792270443986e-07,"grad_norm":1.1097,"num_input_tokens_seen":8114266,"loss":0.5544,"rewards/accuracies":0.8151,"rewards/margins":1.7901},{"step":270,"epoch":0.45,"learning_rate":2.8910861626005773e-07,"grad_norm":1.0843,"num_input_tokens_seen":8437439,"loss":0.5289,"rewards/accuracies":0.7807,"rewards/margins":1.8125},{"step":280,"epoch":0.4667,"learning_rate":2.7613211581691343e-07,"grad_norm":1.0051,"num_input_tokens_seen":8742716,"loss":0.5182,"rewards/accuracies":0.8257,"rewards/margins":1.7458},{"step":290,"epoch":0.4833,"learning_rate":2.63083989060736e-07,"grad_norm":1.0158,"num_input_tokens_seen":9056795,"loss":0.5133,"rewards/accuracies":0.7876,"rewards/margins":1.9509},{"step":300,"epoch":0.5,"learning_rate":2.5e-07,"grad_norm":1.0192,"num_input_tokens_seen":9360198,"loss":0.499,"rewards/accuracies":0.7855,"rewards/margins":1.908},{"step":310,"epoch":0.5167,"learning_rate":2.3691601093926402e-07,"grad_norm":0.9467,"num_input_tokens_seen":9659716,"loss":0.4675,"rewards/accuracies":0.7994,"rewards/margins":1.8517},{"step":320,"epoch":0.5333,"learning_rate":2.2386788418308665e-07,"grad_norm":0.9748,"num_input_tokens_seen":9975438,"loss":0.5165,"rewards/accuracies":0.8509,"rewards/margins":2.0664},{"step":330,"epoch":0.55,"learning_rate":2.1089138373994233e-07,"grad_norm":0.9518,"num_input_tokens_seen":10277968,"loss":0.4647,"rewards/accuracies":0.8353,"rewards/margins":2.0262},{"step":340,"epoch":0.5667,"learning_rate":1.9802207729556014e-07,"grad_norm":0.9621,"num_input_tokens_seen":10599101,"loss":0.4575,"rewards/accuracies":0.8299,"rewards/margins":2.0394},{"step":350,"epoch":0.5833,"learning_rate":1.8529523872436983e-07,"grad_norm":0.8788,"num_input_tokens_seen":10894171,"loss":0.4594,"rewards/accuracies":0.8157,"rewards/margins":2.1105},{"step":360,"epoch":0.6,"learning_rate":1.7274575140626315e-07,"grad_norm":0.8698,"num_input_tokens_seen":11196976,"loss":0.4387,"rewards/accuracies":0.8273,"rewards/margins":2.0399},{"step":370,"epoch":0.6167,"learning_rate":1.6040801261367498e-07,"grad_norm":0.8912,"num_input_tokens_seen":11508951,"loss":0.4396,"rewards/accuracies":0.8561,"rewards/margins":2.0685},{"step":380,"epoch":0.6333,"learning_rate":1.4831583923104993e-07,"grad_norm":0.9264,"num_input_tokens_seen":11833569,"loss":0.4582,"rewards/accuracies":0.8476,"rewards/margins":2.157},{"step":390,"epoch":0.65,"learning_rate":1.365023750651133e-07,"grad_norm":0.8209,"num_input_tokens_seen":12147522,"loss":0.4331,"rewards/accuracies":0.8569,"rewards/margins":2.1186},{"step":400,"epoch":0.6667,"learning_rate":1.2499999999999994e-07,"grad_norm":0.8821,"num_input_tokens_seen":12445507,"loss":0.4239,"rewards/accuracies":0.8603,"rewards/margins":2.2935},{"step":400,"epoch":0.6667,"eval_loss":0.4839},{"step":410,"epoch":0.6833,"learning_rate":1.1384024124624331e-07,"grad_norm":0.8172,"num_input_tokens_seen":12760424,"loss":0.4549,"rewards/accuracies":0.855,"rewards/margins":2.1389},{"step":420,"epoch":0.7,"learning_rate":1.0305368692688174e-07,"grad_norm":0.785,"num_input_tokens_seen":13077793,"loss":0.4085,"rewards/accuracies":0.8866,"rewards/margins":2.2947},{"step":430,"epoch":0.7167,"learning_rate":9.266990223754067e-08,"grad_norm":0.8071,"num_input_tokens_seen":13373220,"loss":0.4092,"rewards/accuracies":0.8686,"rewards/margins":2.2261},{"step":440,"epoch":0.7333,"learning_rate":8.271734841028544e-08,"grad_norm":0.7567,"num_input_tokens_seen":13687424,"loss":0.3962,"rewards/accuracies":0.865,"rewards/margins":2.395},{"step":450,"epoch":0.75,"learning_rate":7.322330470336313e-08,"grad_norm":0.8125,"num_input_tokens_seen":13984844,"loss":0.3855,"rewards/accuracies":0.8799,"rewards/margins":2.309},{"step":460,"epoch":0.7667,"learning_rate":6.42137936306514e-08,"grad_norm":0.8003,"num_input_tokens_seen":14294935,"loss":0.3926,"rewards/accuracies":0.8558,"rewards/margins":2.2769},{"step":470,"epoch":0.7833,"learning_rate":5.571350963575727e-08,"grad_norm":0.7982,"num_input_tokens_seen":14592485,"loss":0.4025,"rewards/accuracies":0.9089,"rewards/margins":2.4123},{"step":480,"epoch":0.8,"learning_rate":4.774575140626316e-08,"grad_norm":0.7677,"num_input_tokens_seen":14888206,"loss":0.4059,"rewards/accuracies":0.8974,"rewards/margins":2.3939},{"step":490,"epoch":0.8167,"learning_rate":4.0332358013644015e-08,"grad_norm":0.7363,"num_input_tokens_seen":15194835,"loss":0.4027,"rewards/accuracies":0.8728,"rewards/margins":2.4194},{"step":500,"epoch":0.8333,"learning_rate":3.349364905389038e-08,"grad_norm":0.7752,"num_input_tokens_seen":15505396,"loss":0.3986,"rewards/accuracies":0.915,"rewards/margins":2.5006},{"step":510,"epoch":0.85,"learning_rate":2.724836895290805e-08,"grad_norm":0.6923,"num_input_tokens_seen":15810032,"loss":0.3754,"rewards/accuracies":0.8771,"rewards/margins":2.4375},{"step":520,"epoch":0.8667,"learning_rate":2.161363558934981e-08,"grad_norm":0.7507,"num_input_tokens_seen":16127198,"loss":0.3771,"rewards/accuracies":0.9129,"rewards/margins":2.3891},{"step":530,"epoch":0.8833,"learning_rate":1.6604893375699562e-08,"grad_norm":0.7485,"num_input_tokens_seen":16433777,"loss":0.3467,"rewards/accuracies":0.891,"rewards/margins":2.4007},{"step":540,"epoch":0.9,"learning_rate":1.2235870926211616e-08,"grad_norm":0.7284,"num_input_tokens_seen":16731512,"loss":0.3934,"rewards/accuracies":0.907,"rewards/margins":2.4298},{"step":550,"epoch":0.9167,"learning_rate":8.518543427732921e-09,"grad_norm":0.6524,"num_input_tokens_seen":17036136,"loss":0.3706,"rewards/accuracies":0.911,"rewards/margins":2.5081},{"step":560,"epoch":0.9333,"learning_rate":5.463099816548605e-09,"grad_norm":0.6311,"num_input_tokens_seen":17348218,"loss":0.3592,"rewards/accuracies":0.9291,"rewards/margins":2.5872},{"step":570,"epoch":0.95,"learning_rate":3.077914851215585e-09,"grad_norm":0.6624,"num_input_tokens_seen":17646281,"loss":0.3661,"rewards/accuracies":0.8894,"rewards/margins":2.6303},{"step":580,"epoch":0.9667,"learning_rate":1.3695261579316775e-09,"grad_norm":0.6722,"num_input_tokens_seen":17956297,"loss":0.3441,"rewards/accuracies":0.9355,"rewards/margins":2.6226},{"step":590,"epoch":0.9833,"learning_rate":3.4261631135654167e-10,"grad_norm":0.6076,"num_input_tokens_seen":18270000,"loss":0.343,"rewards/accuracies":0.8793,"rewards/margins":2.5993},{"step":600,"epoch":1.0,"learning_rate":0.0,"grad_norm":0.6027,"num_input_tokens_seen":18593807,"loss":0.344,"rewards/accuracies":0.9081,"rewards/margins":2.575},{"step":600,"epoch":1.0,"eval_loss":0.404},{"step":600,"train_runtime":2040.0,"train_samples_per_second":9.412,"train_loss":0.5411}]},"yaml":"model_name_or_path: Qwen/Qwen3-4B\nloss_type: sigmoid\nbeta: 0.1\ndataset:\n- HuggingFaceH4/ultrafeedback_binarized@train_prefs\nmax_length: 4096\nper_device_train_batch_size: 2\ngradient_accumulation_steps: 4\nlearning_rate: 5.0e-07\nlr_scheduler_type: cosine\nnum_train_epochs: 1.0\n"}];
+const COLORS=[1,2,3,4,5,6,7].map(n=>`var(--chart-${n})`);
+const GPUS={"H100 80GB":2.49,"H200 141GB":3.49,"B200 192GB":5.49,"A100 80GB":1.79,"L40S 48GB":0.99};
+const PREF=['loss','eval_loss','learning_rate','grad_norm','num_input_tokens_seen','rewards/accuracies','rewards/margins','reward','kl'];
+let runs=[];const charts={};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const col=i=>COLORS[i%COLORS.length];
+/* Inline messages replace alert()/prompt(), which sandboxes may block. */
+function showMsg(html,kind){const m=$('#msg');m.className='x-msg'+(kind?' is-'+kind:'');m.innerHTML=html+'<button class="btn x-press" type="button" id="msg-close">Dismiss</button>';m.hidden=false;
+  $('#msg-close').onclick=()=>{m.hidden=true;m.innerHTML=''};}
+function hideMsg(){const m=$('#msg');m.hidden=true;m.innerHTML='';}
+/* A small YAML reader for Halo configs (maps, lists, scalars), so the page needs no external library. */
+function parseYaml(text){
+  const strip=l=>{let q=null;for(let k=0;k<l.length;k++){const ch=l[k];if(q){if(ch===q)q=null}else if((ch==='"'||ch==="'")&&(k===0||/[\s:\-\[,]/.test(l[k-1])))q=ch;else if(ch==='#'&&(k===0||/\s/.test(l[k-1])))return l.slice(0,k)}return l};
+  const L=[];text.split(/\r?\n/).forEach(raw=>{const l=strip(raw).replace(/\s+$/,'');if(!l.trim()||/^(---|\.\.\.)$/.test(l.trim()))return;L.push({ind:l.match(/^ */)[0].length,txt:l.trim()})});
+  let i=0;const isItem=t=>t==='-'||t.startsWith('- ');
+  const scalar=v=>{v=v.trim();if(/^".*"$/.test(v))return v.slice(1,-1).replace(/\\"/g,'"');if(/^'.*'$/.test(v))return v.slice(1,-1).replace(/''/g,"'");
+    if(/^(true|yes|on)$/i.test(v))return true;if(/^(false|no|off)$/i.test(v))return false;if(/^(null|~)$/i.test(v))return null;
+    if(/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(v))return Number(v);
+    if(/^\[.*\]$/.test(v)){const inner=v.slice(1,-1).trim();return inner?inner.split(',').map(scalar):[]}
+    if(/^\{\s*\}$/.test(v))return {};return v;};
+  const keyRe=/^("[^"]*"|'[^']*'|[^:]+?)\s*:(?:\s+(.*))?$/;
+  function block(ind){return isItem(L[i].txt)?list(ind):map(ind)}
+  function child(ind){if(i<L.length&&(L[i].ind>ind||(L[i].ind===ind&&isItem(L[i].txt))))return block(L[i].ind);return null}
+  function list(ind){const out=[];while(i<L.length&&L[i].ind===ind&&isItem(L[i].txt)){const rest=L[i].txt.slice(1).trim();i++;
+    if(!rest){out.push(i<L.length&&L[i].ind>ind?block(L[i].ind):null)}
+    else if(keyRe.test(rest)&&!/^["'\[{]/.test(rest)){L.splice(i,0,{ind:ind+2,txt:rest});out.push(map(ind+2))}
+    else out.push(scalar(rest))}return out}
+  function map(ind){const out={};while(i<L.length&&L[i].ind===ind&&!isItem(L[i].txt)){const m=L[i].txt.match(keyRe);
+    if(!m)throw new Error('cannot parse line "'+L[i].txt+'"');const k=m[1].replace(/^["']|["']$/g,'');i++;
+    out[k]=(m[2]==null||m[2]==='')?child(ind):scalar(m[2])}return out}
+  if(!L.length)return {};const res=block(L[0].ind);
+  if(i<L.length)throw new Error('unexpected indentation near "'+L[i].txt+'"');return res;}
+const loadYaml=t=>window.jsyaml?window.jsyaml.load(t):parseYaml(t);
+function addRun(name,state,cfg){
+  name=name.replace(/\.trainer_state\.json$|\.json$/,'');
+  let r=runs.find(x=>x.name===name);
+  if(!r){r={name,state:null,cfg:null};runs.push(r)}
+  if(state)r.state=state; if(cfg)r.cfg=cfg; render();
+}
+function method(r){const c=r.cfg||{},h=(r.state?.log_history)||[];
+  if(c.loss_type||h.some(e=>'rewards/margins' in e))return 'Preference (DPO-style)';
+  if(h.some(e=>'reward' in e||'completions/mean_length' in e))return 'GRPO / RL';
+  return c.use_peft?'SFT (LoRA)':'SFT';}
+function summary(r){const h=r.state?.log_history||[];const fin=[...h].reverse().find(e=>'train_runtime' in e)||{};
+  const losses=h.filter(e=>'loss' in e);const ev=h.filter(e=>'eval_loss' in e);
+  const toks=Math.max(0,...h.map(e=>e.num_input_tokens_seen||0));
+  const rt=fin.train_runtime; return {steps:r.state?.global_step,first:losses[0]?.loss,last:losses.at(-1)?.loss,
+  bestEval:ev.length?Math.min(...ev.map(e=>e.eval_loss)):null,rt,toks,tps:(rt&&toks)?toks/rt:null}}
+const f=(v,d=3)=>v==null||!isFinite(v)?'–':(Math.abs(v)>=1e6?(v/1e6).toFixed(1)+'M':Math.abs(v)>=1e3?(v/1e3).toFixed(1)+'k':(+v).toFixed(d));
+const hrs=s=>s==null?'–':(s/3600).toFixed(2)+' h';
+const fin=v=>typeof v==='number'&&Number.isFinite(v);
+const med=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+/* Health checks computed from log_history. */
+function health(r){const h=r.state?.log_history||[];const out={lossSpikes:[],nan:[],gradSpikes:[],overfit:null};
+  const L=h.filter(e=>'loss' in e&&fin(e.loss));
+  L.forEach((e,i)=>{if(i<5)return;const m=med(L.slice(i-5,i).map(x=>x.loss));if(m>0&&e.loss>1.3*m)out.lossSpikes.push(e.step)});
+  h.forEach(e=>{if(('loss' in e&&!fin(e.loss))||('grad_norm' in e&&!fin(e.grad_norm))||e.nonfinite_steps_skipped>0)out.nan.push(e.step)});
+  const sorted=[];h.filter(e=>'grad_norm' in e&&fin(e.grad_norm)).forEach(e=>{
+    if(sorted.length>=5){const n=sorted.length,m=n%2?sorted[n>>1]:(sorted[n/2-1]+sorted[n/2])/2;if(m>0&&e.grad_norm>3*m)out.gradSpikes.push(e.step)}
+    let lo=0,hi=sorted.length;while(lo<hi){const mid=(lo+hi)>>1;if(sorted[mid]<e.grad_norm)lo=mid+1;else hi=mid}sorted.splice(lo,0,e.grad_norm)});
+  const ev=h.filter(e=>fin(e.eval_loss));
+  if(ev.length>=2){const best=ev.reduce((a,b)=>b.eval_loss<a.eval_loss?b:a),last=ev.at(-1);
+    if(last.eval_loss>1.05*best.eval_loss){const at=s=>{let v=null;L.forEach(e=>{if(e.step<=s)v=e.loss});return v};
+      const a=at(best.step),b=at(last.step);
+      if(a!=null&&b!=null&&b<a)out.overfit={best:best.step,pct:((last.eval_loss/best.eval_loss-1)*100).toFixed(1)}}}
+  return out;}
+function healthHtml(hc){const steps=a=>(a.length>3?a.slice(0,3).join(', ')+` +${a.length-3}`:a.join(', '));
+  const b=(color,label,note,title)=>`<span class="x-badge" style="--d:${color}" title="${esc(title)}">${label}${note?` <small>${esc(note)}</small>`:''}</span>`;
+  const out=[];const red='var(--fill-system-red)',orange='var(--fill-system-orange)';
+  if(hc.lossSpikes.length)out.push(b(red,'Loss spike',`step ${steps(hc.lossSpikes)}`,'Loss more than 30% above the median of the previous 5 logged losses'));
+  if(hc.nan.length)out.push(b(red,'NaN/Inf',`step ${steps(hc.nan)}`,'Non-finite loss or grad_norm, or nonfinite_steps_skipped > 0'));
+  if(hc.gradSpikes.length)out.push(b(orange,'Grad norm spike',`step ${steps(hc.gradSpikes)}`,'grad_norm above 3× its running median'));
+  if(hc.overfit)out.push(b(orange,'Overfitting?',`eval +${hc.overfit.pct}% vs best`,`Last eval_loss is ${hc.overfit.pct}% above the best (step ${hc.overfit.best}) while train loss kept falling`));
+  if(!out.length)out.push(b('var(--fill-system-green)','Healthy','','No loss spikes, non-finite values, grad norm spikes or overfitting signs'));
+  return `<div class="x-health"><span class="x-health__label">Health</span>${out.join('')}</div>`;}
+function render(){
+  const box=$('#runs');box.innerHTML='';
+  runs.forEach((r,i)=>{const s=summary(r),c=r.cfg||{};const d=document.createElement('article');d.className='x-run';d.style.setProperty('--c',col(i));
+    const drop=(s.first&&s.last)?((1-s.last/s.first)*100).toFixed(1)+'%':'–';
+    const row=(k,v)=>`<div><dt>${k}</dt><dd>${v}</dd></div>`;
+    d.innerHTML=`<div class="x-run__head"><h3><span class="x-swatch" aria-hidden="true"></span>${esc(r.name)}</h3><button class="btn x-press" type="button" data-i="${i}" aria-label="Remove ${esc(r.name)}">Remove</button></div>
+    <p><span class="pill">${method(r)}</span></p>
+    ${r.state?healthHtml(health(r)):''}
+    <dl class="x-kv">${row('Model',esc(c.model_name_or_path||'–'))}${row('Steps',s.steps??'–')}
+    ${row('Loss',`${f(s.first)} → ${f(s.last)} <small>(−${drop})</small>`)}${row('Best eval loss',f(s.bestEval))}
+    ${row('Runtime',hrs(s.rt))}${row('Tokens seen',f(s.toks,0))}${row('Throughput',s.tps?f(s.tps,0)+' tok/s':'–')}
+    ${row('LR / scheduler',esc((c.learning_rate??'–')+' '+(c.lr_scheduler_type||'')))}${row('LoRA rank',c.use_peft?esc(c.lora_r??'?'):'full FT')}</dl>
+    ${!r.state?'<p><span class="chip chip--solid">Config only</span> <span class="fineprint">Add its trainer_state.json</span></p>':''}${!r.cfg?'<p class="fineprint">Drop the matching .yaml to see the config.</p>':''}
+    ${r.state?`<div class="x-run__foot"><button class="btn x-press" type="button" data-card="${i}">Results card</button></div>`:''}`;
+    box.appendChild(d)});
+  box.querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{runs.splice(+b.dataset.i,1);render()});
+  box.querySelectorAll('button[data-card]').forEach(b=>b.onclick=()=>resultsCard(+b.dataset.card));
+  $('#empty').hidden=runs.length>0;
+  $('#costbox').hidden=!runs.some(r=>summary(r).rt);cost();diff();drawCharts();doctorAll();replayInit();
+}
+/* Config diff across runs that have a YAML config. */
+let diffAll=false;
+const cval=v=>v===undefined?'':(v!==null&&typeof v==='object')?JSON.stringify(v):String(v);
+function diff(){const box=$('#diffbox');const rs=runs.map((r,i)=>({r,i})).filter(x=>x.r.cfg);
+  if(rs.length<2){box.hidden=true;return}box.hidden=false;
+  const keys=[...new Set(rs.flatMap(x=>Object.keys(x.r.cfg)))];
+  const rows=keys.map(k=>{const vals=rs.map(x=>x.r.cfg[k]);const strs=vals.map(v=>v===undefined?'\u0000':JSON.stringify(v));return {k,vals,same:strs.every(s=>s===strs[0])}});
+  const nd=rows.filter(x=>!x.same).length,ns=rows.length-nd;
+  $('#diffsum').textContent=(nd?`${rs.length} runs differ on ${nd} key${nd===1?'':'s'}`:`${rs.length} runs have identical configs`)+(ns?` · ${ns} identical key${ns===1?'':'s'}${diffAll?'':' hidden'}`:'');
+  const btn=$('#diffall');btn.hidden=!ns;btn.textContent=diffAll?'Hide identical keys':'Show all keys';btn.setAttribute('aria-pressed',diffAll);
+  const show=rows.filter(x=>diffAll||!x.same);
+  const names=rs.map(x=>esc(x.r.name));
+  $('#difftable').innerHTML=`<thead><tr><th scope="col">Key</th>${rs.map(x=>`<th scope="col"><span class="x-swatch" style="--c:${col(x.i)}" aria-hidden="true"></span>${esc(x.r.name)}</th>`).join('')}</tr></thead>
+    <tbody>${show.length?show.map(row=>`<tr><th scope="row"><code>${esc(row.k)}</code></th>${row.vals.map((v,j)=>v===undefined
+      ?`<td class="muted" data-label="${names[j]}">not set</td>`
+      :`<td data-label="${names[j]}"${row.same?' class="muted"':''}>${row.same?'':`<span class="x-swatch" style="--c:${col(rs[j].i)}" aria-hidden="true"></span>`}${esc(cval(v))}</td>`).join('')}</tr>`).join('')
+      :`<tr><td class="muted" colspan="${rs.length+1}">Every key matches. Use Show all keys to see them.</td></tr>`}</tbody>`;}
+$('#diffall').onclick=()=>{diffAll=!diffAll;diff()};
+function cost(){const rate=+$('#rate').value||0,n=+$('#ngpu').value||0;
+  $('#costout').innerHTML=runs.map((r,i)=>{const s=summary(r);if(!s.rt)return '';const h=s.rt/3600;
+    return `<div><span class="x-costs__name"><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</span><span class="x-costs__fig">$${(h*n*rate).toFixed(2)}</span><span class="x-costs__calc">${h.toFixed(2)} h × ${n} GPUs × $${rate.toFixed(2)}</span></div>`}).join('');
+  arena();savings();}
+function tick(v,i,ticks){const a=Math.abs(v);if(a&&a<1e-3)return v.toExponential(1);if(a>=1e6)return +(v/1e6).toFixed(2)+'M';return Chart.Ticks.formatters.numeric.call(this,v,i,ticks);}
+const fmtVal=v=>{const a=Math.abs(v);return a&&a<1e-3?v.toExponential(3):a>=1e4?Math.round(v).toLocaleString():+v.toFixed(4)};
+function drawCharts(){
+  const keys=new Set();runs.forEach(r=>(r.state?.log_history||[]).forEach(e=>Object.entries(e).forEach(([k,v])=>{if(typeof v==='number'&&!['step','epoch','total_flos','train_runtime','train_samples_per_second','train_steps_per_second','train_loss'].includes(k))keys.add(k)})));
+  const ordered=[...PREF.filter(k=>keys.has(k)),...[...keys].filter(k=>!PREF.includes(k)).sort()];
+  const wrap=$('#charts');Object.keys(charts).forEach(k=>{charts[k].destroy();delete charts[k]});wrap.innerHTML='';
+  ordered.forEach(k=>{const withK=runs.filter(r=>(r.state?.log_history||[]).some(e=>k in e));
+    const d=document.createElement('figure');d.className='chart';
+    d.innerHTML=`<figcaption class="chart__cap">${esc(k)}<small>By step · ${withK.length} run${withK.length===1?'':'s'}</small></figcaption><div class="chart__canvas"><canvas role="img" aria-label="${esc(k)} by step for ${esc(withK.map(r=>r.name).join(', '))}"></canvas></div>`;wrap.appendChild(d);
+    const sets=runs.map((r,i)=>({label:r.name,borderColor:col(i),backgroundColor:col(i),pointRadius:k==='eval_loss'?3:0,
+      data:(r.state?.log_history||[]).filter(e=>k in e).map(e=>({x:e.step,y:e[k]}))})).filter(ds=>ds.data.length);
+    if(k==='loss'||k==='grad_norm')runs.forEach(r=>{const hc=health(r),at=new Set(k==='loss'?hc.lossSpikes:hc.gradSpikes);if(!at.size)return;
+      sets.push({label:(runs.length>1?r.name+' · ':'')+(k==='loss'?'Loss spike':'Grad norm spike'),showLine:false,pointRadius:4,pointHoverRadius:5,
+        borderColor:'var(--chart-bad)',backgroundColor:'var(--chart-bad)',pointBackgroundColor:'var(--chart-bad)',pointBorderColor:'var(--chart-bad)',
+        data:r.state.log_history.filter(e=>at.has(e.step)&&fin(e[k])).map(e=>({x:e.step,y:e[k]}))})});
+    /* Keep the full series so Run Replay can reveal it step by step on fixed axes. */
+    const ys=[];sets.forEach(ds=>{ds._full=ds.data;ds._interp=ds.showLine!==false&&!ds.pointRadius;ds.data.forEach(p=>{if(fin(p.y))ys.push(p.y)})});
+    const xMax=maxStep();
+    charts[k]=new Chart(d.querySelector('canvas'),{type:'line',data:{datasets:sets},
+      options:{animation:false,parsing:false,plugins:{legend:{display:sets.length>1},tooltip:{callbacks:{title:items=>'Step '+Math.round(items[0].parsed.x),label:ctx=>`${ctx.dataset.label}: ${fmtVal(ctx.parsed.y)}`}}},
+        scales:{x:{type:'linear',min:0,max:xMax||undefined,title:{display:true,text:'step'}},y:{suggestedMin:ys.length?Math.min(...ys):undefined,suggestedMax:ys.length?Math.max(...ys):undefined,ticks:{callback:tick}}}}})});
+}
+/* Python writes NaN/Infinity as bare tokens; keep them so the health check can flag them. */
+function parseJson(t){try{return JSON.parse(t)}catch(e){
+  const fixed=t.replace(/([:\[,]\s*)(-?Infinity|NaN)(?=\s*[,\]\}])/g,'$1"__nf_$2"');if(fixed===t)throw e;
+  return JSON.parse(fixed,(k,v)=>typeof v==='string'&&/^__nf_(-?Infinity|NaN)$/.test(v)?Number(v.slice(5)):v)}}
+/* Results card: a 1200×630 PNG drawn on a canvas. */
+function tokColor(v,fb){const s=document.createElement('span');s.style.color=v;s.style.display='none';document.body.appendChild(s);const c=getComputedStyle(s).color;s.remove();return c||fb}
+async function resultsCard(i){const r=runs[i];if(!r)return;const s=summary(r),c=r.cfg||{},hc=health(r);
+  try{await Promise.all(['600 60px Geist','500 20px Geist','400 24px Geist','400 20px "Geist Mono"'].map(q=>document.fonts.load(q)))}catch(e){}
+  const W=1200,H=630,P=64,cv=document.createElement('canvas');cv.width=W;cv.height=H;const x=cv.getContext('2d');
+  const bg=tokColor('var(--fill-primary-on)','#fff'),ink=tokColor('var(--text-primary)','#1d1d1f'),ink2=tokColor('var(--text-secondary)','#6e6e73'),
+    line=tokColor('var(--stroke-secondary)','#e5e5ea'),panel=tokColor('var(--fill-tertiary)','#f2f2f4'),run=tokColor(col(i),'#3b6fd9'),red=tokColor('var(--chart-bad)','#da2f35');
+  const SANS='Geist, system-ui, sans-serif',MONO='"Geist Mono", ui-monospace, monospace';
+  const fit=(t,max)=>{t=String(t);if(x.measureText(t).width<=max)return t;while(t.length>1&&x.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…'};
+  const text=(t,X,Y,font,color,max)=>{x.font=font;x.fillStyle=color;x.fillText(max?fit(t,max):t,X,Y)};
+  x.fillStyle=bg;x.fillRect(0,0,W,H);x.textBaseline='alphabetic';
+  const dr=doctor(r),sv=saving(r,'trl');
+  text(('Halo run · '+method(r)).toUpperCase(),P,P+16,`500 18px ${SANS}`,ink2,W-2*P-180);
+  x.fillStyle=run;x.beginPath();x.arc(P+12,P+66,12,0,Math.PI*2);x.fill();
+  text(r.name,P+40,P+86,`600 56px ${SANS}`,ink,W-2*P-40-140);
+  text(c.model_name_or_path||'Model not set',P,P+130,`400 26px ${SANS}`,ink2,W-2*P-140);
+  /* Doctor grade, top right */
+  if(dr){const gx=W-P-50,gy=P+62;x.textAlign='center';text('DOCTOR GRADE',gx,P+16,`500 16px ${SANS}`,ink2);
+    x.fillStyle=tokColor(dr.color,'#1f9d55');x.beginPath();x.arc(gx,gy+8,54,0,Math.PI*2);x.fill();
+    x.fillStyle=bg;x.beginPath();x.arc(gx,gy+8,49,0,Math.PI*2);x.fill();
+    x.fillStyle=ink;x.beginPath();x.arc(gx,gy+8,45,0,Math.PI*2);x.fill();
+    text(dr.grade,gx,gy+28,`600 56px ${SANS}`,bg);x.textAlign='left';}
+  /* Halo saving vs TRL, and the grade's reason */
+  const colW=744-P-16;
+  if(sv){x.fillStyle=tokColor('var(--fill-system-green)','#1f9d55');x.beginPath();x.arc(P+7,221,7,0,Math.PI*2);x.fill();
+    text(`Halo saved ~$${sv.saved.toFixed(2)} (${sv.hSaved.toFixed(1)} h) vs TRL`,P+24,230,`500 26px ${SANS}`,ink,colW-24);}
+  if(dr)text(`Grade ${dr.grade}: ${dr.reason}`,P,sv?262:230,`400 19px ${SANS}`,ink2,colW);
+  /* loss first → last */
+  const drop=(fin(s.first)&&fin(s.last)&&s.first)?(1-s.last/s.first)*100:null;
+  text('LOSS',P,300,`500 16px ${SANS}`,ink2);
+  x.font=`600 56px ${SANS}`;const lossTxt=`${f(s.first)} → ${f(s.last)}`;text(lossTxt,P,360,`600 56px ${SANS}`,ink);
+  const lw=x.measureText(lossTxt).width;
+  if(drop!=null)text(`${drop>=0?'−':'+'}${Math.abs(drop).toFixed(1)}%`,P+lw+20,360,`500 30px ${SANS}`,run);
+  /* sparkline */
+  const L=(r.state?.log_history||[]).filter(e=>'loss' in e&&fin(e.loss));
+  const bx=760,by=250,bw=W-P-bx,bh=110;x.fillStyle=panel;x.beginPath();if(x.roundRect)x.roundRect(bx-16,by-16,bw+32,bh+32,16);else x.rect(bx-16,by-16,bw+32,bh+32);x.fill();
+  if(L.length>1){const s0=L[0].step,s1=L.at(-1).step||1,lo=Math.min(...L.map(e=>e.loss)),hi=Math.max(...L.map(e=>e.loss));
+    const px=e=>bx+(s1===s0?0:(e.step-s0)/(s1-s0))*bw,py=e=>by+(hi===lo?bh/2:(hi-e.loss)/(hi-lo)*bh);
+    x.beginPath();L.forEach((e,j)=>j?x.lineTo(px(e),py(e)):x.moveTo(px(e),py(e)));
+    x.save();x.lineTo(px(L.at(-1)),by+bh);x.lineTo(px(L[0]),by+bh);x.closePath();x.globalAlpha=0.14;x.fillStyle=run;x.fill();x.restore();
+    x.beginPath();L.forEach((e,j)=>j?x.lineTo(px(e),py(e)):x.moveTo(px(e),py(e)));x.strokeStyle=run;x.lineWidth=3;x.lineJoin='round';x.lineCap='round';x.stroke();
+    const sp=new Set(hc.lossSpikes);x.fillStyle=red;L.filter(e=>sp.has(e.step)).forEach(e=>{x.beginPath();x.arc(px(e),py(e),5,0,Math.PI*2);x.fill()});}
+  /* stats row */
+  const rate=+$('#rate').value||0,n=+$('#ngpu').value||0,costTxt=s.rt?'$'+(s.rt/3600*n*rate).toFixed(2):'–';
+  const stats=[['BEST EVAL LOSS',f(s.bestEval)],['THROUGHPUT',s.tps?f(s.tps,0)+' tok/s':'–'],['RUNTIME',hrs(s.rt)],['COST ESTIMATE',costTxt]];
+  x.fillStyle=line;x.fillRect(P,392,W-2*P,1);
+  const cw=(W-2*P)/4;stats.forEach(([k,v],j)=>{text(k,P+j*cw,436,`500 16px ${SANS}`,ink2);text(v,P+j*cw,486,`600 38px ${SANS}`,ink,cw-20)});
+  if(s.rt)text(`${n} GPUs × $${rate.toFixed(2)}/h`,P+3*cw,516,`400 16px ${MONO}`,ink2,cw-20);
+  x.fillStyle=line;x.fillRect(P,550,W-2*P,1);
+  text('Halo Run Dashboard · built on White Circle Halo',P,592,`500 20px ${SANS}`,ink2,W-2*P-260);
+  x.textAlign='right';text(s.steps!=null?`${s.steps} steps`:'',W-P,592,`400 18px ${MONO}`,ink2);x.textAlign='left';
+  const url=cv.toDataURL('image/png');
+  $('#cardimgbox').innerHTML=`<img src="${url}" width="1200" height="630" alt="${esc(`Results card for ${r.name}: loss ${f(s.first)} to ${f(s.last)}, best eval loss ${f(s.bestEval)}, cost ${costTxt}${dr?`, Doctor grade ${dr.grade}`:''}${sv?`, Halo saved about $${sv.saved.toFixed(2)} vs TRL`:''}`)}">`;
+  cardPng={url,name:r.name.replace(/[^\w.-]+/g,'-')+'-results.png'};cardMsg('');
+  $('#cardmodal-title').textContent='Results card · '+r.name;
+  const m=$('#cardmodal');if(m.showModal)m.showModal();else m.setAttribute('open','');}
+let cardPng=null;
+function cardMsg(t){const m=$('#cardmsg');if(!m)return;m.textContent=t;m.hidden=!t}
+const SAVE_HINT='If no file appeared, long-press the image above and choose Save / Download image (desktop: right-click → Save image as).';
+$('#carddl').onclick=()=>{
+  try{
+    if(!cardPng||!cardPng.url){cardMsg('Card not ready yet. Close and open it again.');return}
+    const {url,name}=cardPng;let ok=false;
+    try{
+      if(!window.URL||!URL.createObjectURL||!window.Blob||!window.atob)throw new Error('Blob URLs unavailable');
+      const b64=url.split(',')[1],bin=atob(b64),u8=new Uint8Array(bin.length);
+      for(let k=0;k<bin.length;k++)u8[k]=bin.charCodeAt(k);
+      const burl=URL.createObjectURL(new Blob([u8],{type:'image/png'}));
+      const a=document.createElement('a');
+      if(!('download' in a))throw new Error('download attribute unsupported');
+      a.href=burl;a.download=name;a.rel='noopener';a.style.display='none';
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>{try{URL.revokeObjectURL(burl)}catch(e){}},30000);
+      ok=true;cardMsg('Download started. '+SAVE_HINT);
+    }catch(e1){
+      let w=null;try{w=window.open(url,'_blank')}catch(e2){w=null}
+      if(w){ok=true;cardMsg('Opened the image in a new tab; save it from there.')}
+    }
+    if(!ok)cardMsg('This view blocks downloads. Long-press the image above and choose Save / Download image (desktop: right-click → Save image as).');
+  }catch(err){cardMsg('Download failed. Long-press the image above and choose Save / Download image (desktop: right-click → Save image as).')}
+};
+$('#cardclose').onclick=()=>{const m=$('#cardmodal');if(m.close)m.close();else m.removeAttribute('open')};
+$('#cardmodal').addEventListener('click',e=>{const b=e.currentTarget.getBoundingClientRect();
+  if(e.target===e.currentTarget&&(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom))$('#cardclose').click()});
+async function readFiles(files){const errs=[];for(const fl of files){
+  try{const t=await fl.text();
+    if(/\.ya?ml$/i.test(fl.name)){const cfg=loadYaml(t);if(!cfg||typeof cfg!=='object'||Array.isArray(cfg))throw new Error('expected a YAML mapping');addRun(fl.name.replace(/\.ya?ml$/i,''),null,cfg)}
+    else{const j=parseJson(t);const st=j&&Array.isArray(j.log_history)?j:Array.isArray(j)?{log_history:j}:null;if(!st)throw new Error('no log_history array found');addRun(fl.name,st,null)}}
+  catch(e){errs.push(`Could not read <b>${esc(fl.name)}</b>: ${esc(e.message)}`)}}
+  if(errs.length)showMsg(`<span class="x-msg__text">${errs.join('<br>')}</span>`,'error');}
+const dz=$('#drop');['dragover','dragenter'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('on')}));
+['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('on')}));
+dz.addEventListener('drop',e=>readFiles(e.dataTransfer.files));$('#file').onchange=e=>{readFiles(e.target.files);e.target.value=''};
+$('#browse').onclick=()=>$('#file').click();
+function loadDemo(){SAMPLES.forEach(s=>addRun(s.name,s.state,loadYaml(s.yaml)))}
+$('#demo').onclick=()=>{hideMsg();loadDemo()};
+$('#clear').onclick=()=>{runs=[];hideMsg();history.replaceState(null,'',location.pathname+location.search);render()};
+$('#share').onclick=async()=>{
+  if(!runs.length){showMsg('<span class="x-msg__text">Load at least one run before sharing.</span>','error');return}
+  const slim=runs.map(r=>({n:r.name,c:r.cfg,h:(r.state?.log_history||[]).filter((e,i,a)=>a.length<400||i%Math.ceil(a.length/400)===0||!('loss' in e)),g:r.state?.global_step}));
+  const url=location.origin+location.pathname+location.search+'#'+btoa(unescape(encodeURIComponent(JSON.stringify(slim))));
+  try{history.replaceState(null,'',url)}catch(e){}
+  const kb=Math.round(url.length/1024);let copied=false;
+  try{await navigator.clipboard.writeText(url);copied=true}catch(e){}
+  showMsg(`<span class="x-msg__text">${copied?`Share link copied (${kb} KB).`:`Copying is blocked here. Select the link below and copy it (${kb} KB).`}</span><input class="x-share" id="share-url" type="text" readonly aria-label="Share link" value="${esc(url)}">`,copied?'ok':null);
+  const inp=$('#share-url');inp.onfocus=()=>inp.select();inp.onclick=()=>inp.select();if(!copied){inp.focus();inp.select()}};
+const sel=$('#gpu');Object.keys(GPUS).forEach(g=>sel.add(new Option(`${g} · $${GPUS[g].toFixed(2)}/h`,g)));sel.onchange=()=>{$('#rate').value=GPUS[sel.value];cost()};$('#rate').value=GPUS[sel.value];
+$('#rate').oninput=cost;$('#ngpu').oninput=cost;
+/* ---------- Run Replay ---------- */
+const RED='var(--fill-system-red)';
+function maxStep(){let m=0;runs.forEach(r=>(r.state?.log_history||[]).forEach(e=>{if(fin(e.step)&&e.step>m)m=e.step}));return m}
+const fmtLR=v=>fin(v)?(Math.abs(v)<1e-2?v.toExponential(2):String(+v.toFixed(4))):'–';
+const fmtN=(v,d=3)=>v==null?'–':!fin(v)?'NaN':(+v).toFixed(d);
+function warmEnd(r){const lr=(r.state?.log_history||[]).filter(e=>fin(e.learning_rate));if(lr.length<3)return null;
+  const pk=lr.reduce((a,b)=>b.learning_rate>a.learning_rate?b:a);return (pk===lr[0]||pk===lr.at(-1))?null:pk}
+function events(){const out=[];runs.forEach((r,i)=>{const h=r.state?.log_history||[];if(!h.length)return;const hc=health(r);
+  const add=(step,t,d,bad)=>out.push({step,t,d,who:r.name,c:bad?RED:col(i)});
+  const pk=warmEnd(r);if(pk)add(pk.step,'Warmup ends',`LR peaks at ${fmtLR(pk.learning_rate)} at step ${pk.step}`);
+  const ev=h.filter(e=>fin(e.eval_loss));
+  if(ev.length){add(ev[0].step,'First eval',`Eval loss ${fmtN(ev[0].eval_loss)} at step ${ev[0].step}`);
+    if(ev.length>1){const b=ev.reduce((a,x)=>x.eval_loss<a.eval_loss?x:a);add(b.step,'Best eval loss',`${fmtN(b.eval_loss)} at step ${b.step}`)}}
+  hc.lossSpikes.slice(0,3).forEach(s=>add(s,'Loss spike',`At step ${s}`,1));
+  hc.gradSpikes.slice(0,3).forEach(s=>add(s,'Grad norm spike',`At step ${s}`,1));
+  hc.nan.slice(0,3).forEach(s=>add(s,'NaN / Inf',`Non-finite value at step ${s}`,1));
+  const L=h.filter(e=>'loss' in e),end=Math.max(...h.map(e=>e.step||0));
+  add(end,'Run finished',`Step ${end}${L.length?` · final loss ${fmtN(L.at(-1).loss)}`:''}`)});
+  return out.sort((a,b)=>a.step-b.step)}
+const RP={cur:0,max:0,playing:false,speed:1,last:0,raf:0,ev:[],shown:-1};
+const rpBtn=$('#rp-play'),rpScrub=$('#rp-scrub');
+function replayInit(){pause();RP.max=maxStep();RP.cur=RP.max;RP.ev=events();RP.shown=-1;
+  rpScrub.max=RP.max;rpScrub.disabled=!RP.max;rpBtn.disabled=!RP.max;
+  $('#rp-marks').innerHTML=RP.max?RP.ev.map(e=>`<i style="left:${(e.step/RP.max*100).toFixed(2)}%;--c:${e.c}"></i>`).join(''):'';
+  applyReplay()}
+function applyReplay(){const cur=RP.cur,end=cur>=RP.max;
+  Object.values(charts).forEach(ch=>{ch.data.datasets.forEach(ds=>{const full=ds._full;if(!full)return;
+    if(end){ds.data=full;return}
+    let n=0;while(n<full.length&&full[n].x<=cur)n++;const vis=full.slice(0,n),a=vis[n-1],b=full[n];
+    if(ds._interp&&a&&b&&fin(a.y)&&fin(b.y)&&b.x>a.x)vis.push({x:cur,y:a.y+(b.y-a.y)*(cur-a.x)/(b.x-a.x)});
+    ds.data=vis});ch.update('none')});
+  rpScrub.value=Math.round(cur);readout()}
+function readout(){const box=$('#rp-readout');
+  if(!RP.max){box.innerHTML='<p class="x-sec-empty" style="grid-column:1/-1">Load a run with a trainer_state.json to replay it.</p>';return}
+  const step=Math.round(RP.cur);if(step===RP.shown)return;RP.shown=step;const p=step/RP.max*100;
+  const cell=(k,v)=>`<div class="x-live__cell"><small>${k}</small><b>${v}</b></div>`;
+  const rows=runs.map((r,i)=>{const h=r.state?.log_history||[];if(!h.length)return '';let lo,lr,gn;
+    for(const e of h){if(e.step>step)break;if('loss' in e)lo=e.loss;if('learning_rate' in e)lr=e.learning_rate;if('grad_norm' in e)gn=e.grad_norm}
+    return `<div class="x-live__row"><span class="x-live__name"><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</span>${cell('Loss',fmtN(lo))}${cell('Learning rate',lr==null?'–':fmtLR(lr))}${cell('Grad norm',fmtN(gn))}</div>`}).join('');
+  box.innerHTML=`<div><p class="x-readout__label">Step</p><p class="x-readout__step">${step.toLocaleString()}</p><p class="x-readout__of">of ${RP.max.toLocaleString()} · ${Math.round(p)}%</p><div class="x-bar2"><span style="width:${p.toFixed(1)}%"></span></div></div><div class="x-live">${rows}</div>`}
+function setBtn(){rpBtn.textContent=RP.playing?'❚❚ Pause':'▶ Play';rpBtn.setAttribute('aria-label',RP.playing?'Pause replay':'Play replay')}
+function frame(t){if(!RP.playing)return;const dt=Math.min(100,Math.max(0,t-RP.last));RP.last=t;const prev=RP.cur;
+  RP.cur=Math.min(RP.max,RP.cur+RP.max*dt/8000*RP.speed);fire(prev,RP.cur);applyReplay();
+  if(RP.cur>=RP.max)pause();else RP.raf=requestAnimationFrame(frame)}
+function play(){if(!RP.max)return;if(RP.cur>=RP.max){RP.cur=0;clearToasts();fire(-1,0);applyReplay()}
+  RP.playing=true;RP.last=performance.now();setBtn();RP.raf=requestAnimationFrame(frame)}
+function pause(){RP.playing=false;cancelAnimationFrame(RP.raf);setBtn()}
+function fire(a,b){RP.ev.filter(e=>e.step>a&&e.step<=b).forEach(toast)}
+function toast(e){const box=$('#toasts'),t=document.createElement('div');t.className='x-toast';t.style.setProperty('--c',e.c);
+  t.innerHTML=`<i aria-hidden="true"></i><div><b>${esc(e.t)}</b> · ${esc(e.who)}<small>${esc(e.d)}</small></div>`;box.appendChild(t);
+  while(box.children.length>3)box.firstElementChild.remove();
+  setTimeout(()=>{t.classList.add('is-out');setTimeout(()=>t.remove(),260)},2800/Math.sqrt(RP.speed))}
+function clearToasts(){$('#toasts').innerHTML=''}
+rpBtn.onclick=()=>RP.playing?pause():play();
+rpScrub.oninput=()=>{RP.cur=+rpScrub.value;applyReplay()};
+document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>{RP.speed=+b.dataset.speed;document.querySelectorAll('[data-speed]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))});
+/* ---------- Run Doctor: deterministic rules over log_history and the YAML ---------- */
+const KIND={good:'var(--fill-system-green)',warn:'var(--fill-system-orange)',bad:RED};
+const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+const pct=v=>(Math.abs(v)>=10?Math.round(v):+v.toFixed(1))+'%';
+function doctor(r){const h=r.state?.log_history||[];const Lh=h.filter(e=>fin(e.loss));if(Lh.length<2)return null;
+  const c=r.cfg||{},hc=health(r),s=summary(r),out=[],issues=[];const say=(t,kind,p)=>out.push({t,kind,p});
+  const L=Lh.map(e=>e.loss),first=L[0],last=L.at(-1),drop=(1-last/first)*100;
+  const k=Math.max(2,Math.round(L.length*0.15)),tail=L.length>=2*k+1?(1-mean(L.slice(-k))/mean(L.slice(-2*k,-k)))*100:0;
+  const span=`(${fmtN(first)} → ${fmtN(last)})`;
+  if(drop<0){say(`Loss rose ${pct(-drop)} ${span}, so the model is not learning; check the learning rate and the data.`,'bad',0);issues.push(['loss rising',2])}
+  else if(drop<10){say(`Loss fell only ${pct(drop)} ${span}; the learning rate may be too low.`,'warn',0);issues.push(['loss fell under 10%',1])}
+  else if(tail>1)say(`Loss fell ${pct(drop)} ${span} and was still dropping at the end, so more steps would likely help.`,'good',0);
+  else say(`Loss fell ${pct(drop)} ${span} and levelled off near the end, so more steps would add little.`,'good',0);
+  const ev=h.filter(e=>fin(e.eval_loss));
+  if(ev.length>=2){const b=ev.reduce((a,x)=>x.eval_loss<a.eval_loss?x:a),le=ev.at(-1);
+    if(hc.overfit){say(`Eval loss bottomed out at step ${b.step} and rose ${hc.overfit.pct}% after, a sign of overfitting; try early stopping or a lower learning rate.`,'bad',1);issues.push(['overfitting',1])}
+    else if(le.eval_loss>b.eval_loss*1.005)say(`Eval loss was best at step ${b.step} (${fmtN(b.eval_loss)}) and flattened after; a checkpoint near there is enough.`,'warn',3);
+    else say(`Eval loss reached its best, ${fmtN(b.eval_loss)}, at the last check (step ${b.step}), with no sign of overfitting.`,'good',3)}
+  else if(ev.length===1)say(`Eval loss was ${fmtN(ev[0].eval_loss)} at step ${ev[0].step}; log more evals to catch overfitting.`,'warn',5);
+  else say('No eval loss was logged; add an eval split to catch overfitting.','warn',5);
+  const at=a=>a.length>1?`steps ${a.slice(0,3).join(', ')}${a.length>3?'…':''}`:`step ${a[0]}`;
+  if(hc.nan.length){say(`Non-finite loss or grad norm appeared at ${at(hc.nan)}; lower the learning rate or check for bad batches.`,'bad',0);issues.push(['NaN/Inf values',2])}
+  const pk=warmEnd(r),wEnd=pk?pk.step:(fin(c.warmup_steps)&&c.warmup_steps>0?c.warmup_steps:null),total=s.steps||Lh.at(-1).step;
+  if(hc.gradSpikes.length){const g=hc.gradSpikes[0];
+    if(wEnd!=null&&g>=wEnd&&g<=wEnd+Math.max(0.1*total,20))say(`Grad norm spiked at step ${g} right after warmup ended; a longer warmup may stabilise it.`,'warn',1);
+    else if(wEnd!=null&&g<wEnd)say(`Grad norm spiked at step ${g}, during warmup; a lower peak learning rate may help.`,'warn',1);
+    else say(`Grad norm spiked at step ${g}; tighter clipping (max_grad_norm) or a lower learning rate may help.`,'warn',1);
+    issues.push(['grad norm spike',1])}
+  if(hc.lossSpikes.length){say(`Loss spiked at ${at(hc.lossSpikes)}; check those batches for outliers or lower the learning rate.`,'bad',1);issues.push(['loss spike',1])}
+  const G=h.filter(e=>fin(e.grad_norm));
+  if(!hc.gradSpikes.length&&!hc.nan.length&&G.length>=2)say(`Grad norm went from ${fmtN(G[0].grad_norm,2)} to ${fmtN(G.at(-1).grad_norm,2)} with no spikes, so training was stable.`,'good',6);
+  const RA=h.filter(e=>fin(e['rewards/accuracies']));
+  if(RA.length){const a=Math.round(RA.at(-1)['rewards/accuracies']*100);
+    if(a>=80)say(`Reward accuracy reached ${a}%, the preference signal is being learned.`,'good',2);
+    else if(a>=60)say(`Reward accuracy reached ${a}%, so the preference signal is only partly learned; more steps or cleaner pairs may help.`,'warn',2);
+    else{say(`Reward accuracy is ${a}%, close to chance, so the preference signal is not being learned.`,'bad',2);issues.push(['reward accuracy under 60%',1])}}
+  if(s.tps){const t=Math.round(s.tps).toLocaleString();
+    if(r.cfg&&c.packing!==true)say(`Throughput was ${t} tok/s; enabling packing could raise it.`,'warn',4);
+    else if(c.packing===true)say(`Throughput was ${t} tok/s with packing on.`,'good',7)}
+  if(out.length<3)say(`Logged ${Lh.length} loss points over ${total} steps.`,'good',9);
+  const keep=new Set(out.map((x,j)=>({x,j})).sort((a,b)=>a.x.p-b.x.p||a.j-b.j).slice(0,5).map(o=>o.x));
+  const pen=issues.reduce((a,x)=>a+x[1],0),gi=Math.min(3,pen);
+  const reason=pen?`Down ${pen} letter${pen>1?'s':''}: ${issues.map(x=>x[0]).join(', ')}.`:`Clean run: loss fell ${pct(drop)} with no spikes, NaNs or overfitting.`;
+  return {grade:'ABCD'[gi],reason,color:[KIND.good,KIND.good,KIND.warn,KIND.bad][gi],lines:out.filter(x=>keep.has(x))}}
+function doctorAll(){const html=runs.map((r,i)=>{const d=doctor(r);if(!d)return '';
+  return `<article class="x-doc"><div class="x-doc__head"><div><h3><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</h3><p class="x-doc__reason">${esc(d.reason)}</p></div><span class="x-grade" style="--d:${d.color}" role="img" aria-label="Grade ${d.grade}">${d.grade}</span></div>
+  <ul>${d.lines.map(l=>`<li style="--d:${KIND[l.kind]}">${esc(l.t)}</li>`).join('')}</ul></article>`}).join('');
+  $('#docout').innerHTML=html||'<p class="x-sec-empty">Load a run with a trainer_state.json to get its diagnosis.</p>'}
+/* ---------- Run Arena: learning per dollar ---------- */
+function runCost(r){const s=summary(r),rate=+$('#rate').value||0,n=+$('#ngpu').value||0;return s.rt?s.rt/3600*n*rate:null}
+function arena(){const box=$('#arenaout');
+  const rows=runs.filter(r=>r.state).map(r=>{const i=runs.indexOf(r),s=summary(r),L=(r.state.log_history||[]).filter(e=>fin(e.loss));
+    const drop=L.length>1&&L[0].loss?(1-L.at(-1).loss/L[0].loss)*100:null,cost=runCost(r);
+    return {r,i,s,drop,cost,lpd:drop!=null&&cost>0?drop/cost:null}});
+  if(!rows.length){box.innerHTML='<p class="x-sec-empty">Load runs to rank them.</p>';return}
+  rows.sort((a,b)=>((b.lpd??-1e18)-(a.lpd??-1e18))||((a.s.bestEval??1e18)-(b.s.bestEval??1e18)));
+  const top=rows[0].lpd!=null?rows[0]:null;
+  const H=['Learning per $','Loss drop','Best eval loss','Tokens/sec','Cost'];
+  box.innerHTML=`<div class="table-wrap"><table><thead><tr><th scope="col">Run</th>${H.map(x=>`<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${rows.map((x,j)=>{const v=[
+      x.lpd!=null?(x.lpd>=10?x.lpd.toFixed(1):x.lpd.toFixed(2))+' %/$':'–',x.drop!=null?x.drop.toFixed(1)+'%':'–',f(x.s.bestEval),
+      x.s.tps?Math.round(x.s.tps).toLocaleString():'–',x.cost!=null?'$'+x.cost.toFixed(2):'–'];
+    return `<tr${x===top?' class="is-highlight"':''}><th scope="row">${x===top?'<span class="x-trophy" aria-hidden="true">🏆</span>':`${j+1}. `}<span class="x-swatch" style="--c:${col(x.i)};display:inline-block;width:8px;height:8px;margin-right:6px" aria-hidden="true"></span>${esc(x.r.name)}${x===top?'<small>Most efficient run</small>':''}</th>${v.map((c,k)=>`<td data-label="${H[k]}"${k===0?' class="num"':''}>${c}</td>`).join('')}</tr>`}).join('')}</tbody></table></div>`}
+/* ---------- Halo Savings ---------- */
+const VS={trl:{x:3.82,name:'TRL'},mb:{x:3.57,name:'Megatron Bridge'}};let vs='trl';
+function saving(r,key){const s=summary(r);if(!s.rt)return null;const v=VS[key],rate=+$('#rate').value||0,n=+$('#ngpu').value||0;
+  const hHalo=s.rt/3600,hBase=hHalo*v.x;return {hHalo,hBase,hSaved:hBase-hHalo,cost:hHalo*n*rate,costBase:hBase*n*rate,saved:(hBase-hHalo)*n*rate}}
+function savings(){const box=$('#saveout'),tot=$('#savetotal'),v=VS[vs];
+  const list=runs.map((r,i)=>({r,i,sv:saving(r,vs)})).filter(x=>x.sv);
+  if(!list.length){box.innerHTML='<p class="x-sec-empty">Load a run with a train_runtime to see what Halo saved.</p>';tot.innerHTML='';return}
+  box.innerHTML=list.map(({r,i,sv})=>`<article class="x-save"><h3><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</h3>
+    <p class="x-save__fig">~$${sv.saved.toFixed(2)}<small>saved · ${sv.hSaved.toFixed(1)} h</small></p>
+    <p>The same run on ${v.name} would take about ${sv.hBase.toFixed(1)} h and cost about $${sv.costBase.toFixed(2)}; Halo saved ~$${sv.saved.toFixed(2)} (${sv.hSaved.toFixed(1)} hours).</p>
+    <dl class="x-kv"><div><dt>Halo</dt><dd>${sv.hHalo.toFixed(2)} h · $${sv.cost.toFixed(2)}</dd></div><div><dt>${v.name} at ${v.x}×</dt><dd>${sv.hBase.toFixed(2)} h · $${sv.costBase.toFixed(2)}</dd></div></dl></article>`).join('');
+  const sum=list.reduce((a,x)=>a+x.sv.saved,0),hs=list.reduce((a,x)=>a+x.sv.hSaved,0);
+  tot.innerHTML=list.length>1?`<section class="stats"><div class="stat"><span class="stat__fig">~$${sum.toFixed(2)}</span><span class="stat__label">Saved across ${list.length} runs vs ${v.name}</span></div><div class="stat"><span class="stat__fig">${hs.toFixed(1)} h</span><span class="stat__label">Training time saved</span></div></section>`:''}
+document.querySelectorAll('[data-vs]').forEach(b=>b.onclick=()=>{vs=b.dataset.vs;document.querySelectorAll('[data-vs]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));savings()});
+/* ---------- Section tabs follow the scroll ---------- */
+(function(){const bar=$('#tabs'),links=[...bar.querySelectorAll('a')],secs=links.map(a=>document.querySelector(a.getAttribute('href')));let q=0,last=-1;
+  function upd(){q=0;let cur=0;secs.forEach((s,j)=>{if(s&&s.getBoundingClientRect().top<=110)cur=j});
+    if(innerHeight+scrollY>=document.documentElement.scrollHeight-4)cur=secs.length-1;if(cur===last)return;last=cur;
+    links.forEach((a,j)=>a.setAttribute('aria-current',j===cur?'true':'false'));
+    const a=links[cur];if(bar.scrollWidth>bar.clientWidth)bar.scrollTo({left:a.offsetLeft-bar.clientWidth/2+a.offsetWidth/2,behavior:'smooth'})}
+  addEventListener('scroll',()=>{if(!q){q=1;requestAnimationFrame(upd)}},{passive:true});upd()})();
+if(location.hash.length>1){try{JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(1))))).forEach(r=>addRun(r.n,{global_step:r.g,log_history:r.h||[]},r.c))}
+  catch(e){showMsg('<span class="x-msg__text">This share link could not be read. It may be cut off; ask for the full link, or load the demo runs.</span>','error')}}
+else if(!runs.length)loadDemo();
+render();
+</script></body></html>
