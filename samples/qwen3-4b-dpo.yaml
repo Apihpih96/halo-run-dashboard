@@ -1,0 +1,11 @@
+model_name_or_path: Qwen/Qwen3-4B
+loss_type: sigmoid
+beta: 0.1
+dataset:
+- HuggingFaceH4/ultrafeedback_binarized@train_prefs
+max_length: 4096
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 4
+learning_rate: 5.0e-07
+lr_scheduler_type: cosine
+num_train_epochs: 1.0
