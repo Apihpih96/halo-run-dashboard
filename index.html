@@ -955,6 +955,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
       .x-save__fig small { font: var(--type-small); color: var(--text-secondary); margin-left: 6px; }
       .x-save p { font: var(--type-body); }
       .x-save .x-kv { margin-top: 4px; }
+      .x-save .x-kv dt { flex: 0 1 auto; }
     </style>
   </head>
   <body>
@@ -1052,6 +1053,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
               <li>Every run starts at <b>A</b> and drops a letter per issue, down to <b>D</b>.</li>
               <li>One letter each: overfitting (last eval loss over 5% above its best while train loss fell), a loss spike (over 30% above the median of the previous 5 losses), a grad norm spike (over 3× its running median), loss falling less than 10%, reward accuracy under 60%.</li>
               <li>Two letters each: NaN or Inf values, or loss rising overall.</li>
+              <li>GRPO-style runs, where loss sits near zero: the reward trend replaces the loss rules (reward falling overall costs two letters, rising under 5% one) and loss spikes are not checked.</li>
               <li>Speed and memory notes need Halo's EfficiencyCallback keys and never change the grade: OOM risk when peak_allocated_gb is above 90% of the GPU memory set above, and a slow dataloader when data wait is over 10% of step time.</li>
               <li>"Still dropping" means the mean of the last 15% of logged losses is over 1% below the 15% before it. Warmup ends at the learning-rate peak.</li>
             </ol>
@@ -1799,6 +1801,13 @@ const GPUS={"H100 80GB":2.49,"H200 141GB":3.49,"B200 192GB":5.49,"A100 80GB":1.7
 const PREF=['loss','eval_loss','learning_rate','grad_norm','num_input_tokens_seen','rewards/accuracies','rewards/margins','reward','kl'];
 let runs=[];const charts={};
 const $=s=>document.querySelector(s);
+/* Loop-based min/max: Math.max(...a) overflows the call stack on runs with ~100k+ logged steps. */
+const maxOf=(a,d=-Infinity)=>{let m=d;for(const v of a)if(v>m)m=v;return m},minOf=(a,d=Infinity)=>{let m=d;for(const v of a)if(v<m)m=v;return m};
+/* summary(), eff() and health() depend only on the run's trainer_state, so cache them per state object. */
+const memo=fn=>{const c=new WeakMap();return r=>{const k=r.state;if(!k)return fn(r);const hit=c.get(k);if(hit&&hit.cfg===r.cfg)return hit.v;const v=fn(r);c.set(k,{cfg:r.cfg,v});return v}};
+/* Loss % drop only means something when the first loss is positive (GRPO-style losses sit near or below zero). */
+const dropPct=(a,b)=>fin(a)&&fin(b)&&a>0?(1-b/a)*100:null;
+const isRL=r=>/GRPO/.test(method(r));
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const col=i=>COLORS[i%COLORS.length];
 /* Inline messages replace alert()/prompt(), which sandboxes may block. */
@@ -1840,13 +1849,16 @@ function method(r){const c=r.cfg||{},h=(r.state?.log_history)||[];
   if(c.loss_type||h.some(e=>'rewards/margins' in e))return 'Preference (DPO-style)';
   if(h.some(e=>'reward' in e||'completions/mean_length' in e))return 'GRPO / RL';
   return c.use_peft?'SFT (LoRA)':'SFT';}
-function summary(r){const h=r.state?.log_history||[];const fe=[...h].reverse().find(e=>'train_runtime' in e)||{};
+const summary=memo(function(r){const h=r.state?.log_history||[];const fe=[...h].reverse().find(e=>'train_runtime' in e)||{};
   const losses=h.filter(e=>fin(e.loss));const ev=h.filter(e=>fin(e.eval_loss));
-  const toks=Math.max(0,...h.map(e=>e.num_input_tokens_seen||0));
+  const toks=maxOf(h.map(e=>fin(e.num_input_tokens_seen)?e.num_input_tokens_seen:fin(e.num_tokens)?e.num_tokens:0),0);
+  const lastStep=maxOf(h.filter(e=>fin(e.step)).map(e=>e.step),0)||null;
   const rt=fe.train_runtime,est=(rt&&toks)?toks/rt:null,ef=eff(r);
-  return {steps:r.state?.global_step,first:losses[0]?.loss,last:losses.at(-1)?.loss,
-  bestEval:ev.length?Math.min(...ev.map(e=>e.eval_loss)):null,rt,toks,tpsEst:est,
-  measured:ef.measured,tps:ef.measured?ef.tps:est,tpsUnit:ef.measured?ef.tpsUnit:'tok/s',tpsSrc:ef.measured?'Measured by Halo':'Estimated from tokens seen',ef}}
+  const rw=h.filter(e=>fin(e.reward));
+  return {steps:fin(r.state?.global_step)?r.state.global_step:lastStep,first:losses[0]?.loss,last:losses.at(-1)?.loss,
+  bestEval:ev.length?minOf(ev.map(e=>e.eval_loss)):null,rt,toks,tpsEst:est,rwFirst:rw[0]?.reward,rwLast:rw.at(-1)?.reward,
+  /* num_input_tokens_seen is summed over every GPU, so the estimate is a cluster figure. */
+  measured:ef.measured,tps:ef.measured?ef.tps:est,tpsUnit:ef.measured?ef.tpsUnit:'tok/s cluster',tpsSrc:ef.measured?'Measured by Halo':'Estimated from tokens seen',ef}});
 /* Halo's EfficiencyCallback keys (enable_efficiency_metrics: true). Each speed key exists as step_* and avg_*; memory keys have no prefix.
    The first two steps are warmup and are left out. Any key may be missing. */
 const EK={tps:['step_tokens_per_second','avg_tokens_per_second'],avgTps:['avg_tokens_per_second'],
@@ -1855,7 +1867,7 @@ const EK={tps:['step_tokens_per_second','avg_tokens_per_second'],avgTps:['avg_to
   mfu:['step_mfu_percent','avg_mfu_percent'],avgMfu:['avg_mfu_percent'],tflops:['step_tflops_per_sec'],
   alloc:['allocated_gb'],res:['reserved_gb'],peak:['peak_allocated_gb','training_peak_allocated_gb']};
 const EFF_RE=/tokens_per_second|step_time_seconds|data_wait_seconds|^(allocated|reserved|peak_allocated|training_peak_allocated)_gb$|mfu_percent|tflops_per_sec/;
-function eff(r){const all=r.state?.log_history||[],h=all.filter(e=>!(typeof e.step==='number'&&e.step<=2));
+const eff=memo(function(r){const all=r.state?.log_history||[],h=all.filter(e=>!(typeof e.step==='number'&&e.step<=2));
   const pick=(e,ks)=>{for(const k of ks)if(typeof e[k]==='number'&&isFinite(e[k]))return e[k];return null};
   const ser=ks=>h.map(e=>({x:e.step,y:pick(e,ks)})).filter(p=>p.y!=null);
   const avg=a=>a.length?a.reduce((s,p)=>s+p.y,0)/a.length:null;
@@ -1868,7 +1880,8 @@ function eff(r){const all=r.state?.log_history||[],h=all.filter(e=>!(typeof e.st
     stepTime:avg(ser(EK.time)),dataWait:avg(ser(EK.wait)),
     mfu:lastOr(EK.avgMfu,EK.mfu),mfuSeries:ser(EK.mfu),tflops:avg(ser(EK.tflops)),
     peakSeries:peakS.length?peakS:ser(['training_peak_allocated_gb']),allocSeries:allocS,
-    peak:pk.length?Math.max(...pk.map(p=>p.y)):null,hasMem:!!(pk.length||allocS.length||ser(EK.res).length)}}
+    peak:pk.length?maxOf(pk.map(p=>p.y)):null,hasMem:!!(pk.length||allocS.length||ser(EK.res).length),
+    hasMfu:all.some(e=>Object.keys(e).some(k=>/mfu_percent/.test(k)))}});
 /* Small source badge shown next to every tokens/s figure. */
 const srcBadge=s=>s.measured?`<span class="x-badge x-src" style="--d:var(--fill-system-green)" title="Read from Halo's EfficiencyCallback keys in log_history">Measured by Halo</span>`
   :`<span class="x-badge x-src" style="--d:var(--text-secondary)" title="Estimated from tokens seen: num_input_tokens_seen ÷ train_runtime">Estimated</span>`;
@@ -1879,10 +1892,11 @@ const hrs=s=>s==null?'–':s<60?(+s).toFixed(1)+' s':s<360?(s/60).toFixed(1)+' m
 const fin=v=>typeof v==='number'&&Number.isFinite(v);
 const med=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
 /* Health checks computed from log_history. */
-function health(r){const h=r.state?.log_history||[];const out={lossSpikes:[],nan:[],gradSpikes:[],overfit:null};
+const health=memo(function(r){const h=r.state?.log_history||[];const out={lossSpikes:[],nan:[],gradSpikes:[],overfit:null};
+  const nf=v=>v!==undefined&&!fin(v); /* null counts: share links and some exporters write NaN as null */
   const L=h.filter(e=>'loss' in e&&fin(e.loss));
-  L.forEach((e,i)=>{if(i<5)return;const m=med(L.slice(i-5,i).map(x=>x.loss));if(m>0&&e.loss>1.3*m)out.lossSpikes.push(e.step)});
-  h.forEach(e=>{if(('loss' in e&&!fin(e.loss))||('grad_norm' in e&&!fin(e.grad_norm))||e.nonfinite_steps_skipped>0)out.nan.push(e.step)});
+  if(!isRL(r))L.forEach((e,i)=>{if(i<5)return;const m=med(L.slice(i-5,i).map(x=>x.loss));if(m>0&&e.loss>1.3*m)out.lossSpikes.push(e.step)});
+  h.forEach(e=>{if(nf(e.loss)||nf(e.grad_norm)||e.nonfinite_steps_skipped>0)out.nan.push(e.step)});
   const sorted=[];h.filter(e=>'grad_norm' in e&&fin(e.grad_norm)).forEach(e=>{
     if(sorted.length>=5){const n=sorted.length,m=n%2?sorted[n>>1]:(sorted[n/2-1]+sorted[n/2])/2;if(m>0&&e.grad_norm>3*m)out.gradSpikes.push(e.step)}
     let lo=0,hi=sorted.length;while(lo<hi){const mid=(lo+hi)>>1;if(sorted[mid]<e.grad_norm)lo=mid+1;else hi=mid}sorted.splice(lo,0,e.grad_norm)});
@@ -1891,7 +1905,7 @@ function health(r){const h=r.state?.log_history||[];const out={lossSpikes:[],nan
     if(last.eval_loss>1.05*best.eval_loss){const at=s=>{let v=null;L.forEach(e=>{if(e.step<=s)v=e.loss});return v};
       const a=at(best.step),b=at(last.step);
       if(a!=null&&b!=null&&b<a)out.overfit={best:best.step,pct:((last.eval_loss/best.eval_loss-1)*100).toFixed(1)}}}
-  return out;}
+  return out;});
 function healthHtml(hc){const steps=a=>(a.length>3?a.slice(0,3).join(', ')+` +${a.length-3}`:a.join(', '));
   const b=(color,label,note,title)=>`<span class="x-badge" style="--d:${color}" title="${esc(title)}">${label}${note?` <small>${esc(note)}</small>`:''}</span>`;
   const out=[];const red='var(--fill-system-red)',orange='var(--fill-system-orange)';
@@ -1904,19 +1918,19 @@ function healthHtml(hc){const steps=a=>(a.length>3?a.slice(0,3).join(', ')+` +${
 function render(){
   const box=$('#runs');box.innerHTML='';
   runs.forEach((r,i)=>{const s=summary(r),c=r.cfg||{};const d=document.createElement('article');d.className='x-run';d.style.setProperty('--c',col(i));
-    const dv=(fin(s.first)&&fin(s.last)&&s.first)?(1-s.last/s.first)*100:null,drop=dv==null?'–':(dv>=0?'−':'+')+Math.abs(dv).toFixed(1)+'%';
+    const dv=dropPct(s.first,s.last),drop=dv==null?'–':(dv>=0?'−':'+')+Math.abs(dv).toFixed(1)+'%';
     const row=(k,v)=>`<div><dt>${k}</dt><dd>${v}</dd></div>`;
     d.innerHTML=`<div class="x-run__head"><h3><span class="x-swatch" aria-hidden="true"></span>${esc(r.name)}</h3><button class="btn x-press" type="button" data-i="${i}" aria-label="Remove ${esc(r.name)}">Remove</button></div>
     <p><span class="pill">${method(r)}</span></p>
     ${r.state?healthHtml(health(r)):''}
     <dl class="x-kv">${row('Model',esc(c.model_name_or_path||'–'))}${row('Steps',s.steps??'–')}
-    ${row('Loss',s.first==null?'–':`${f(s.first)} → ${f(s.last)} <small>(${drop})</small>`)}${row('Best eval loss',f(s.bestEval))}
+    ${row('Loss',s.first==null?'–':`${f(s.first)} → ${f(s.last)} <small>(${drop})</small>`)}${row('Best eval loss',f(s.bestEval))}${fin(s.rwFirst)?row('Reward',`${f(s.rwFirst)} → ${f(s.rwLast)}`):''}
     ${row('Runtime',hrs(s.rt))}${row('Tokens seen',s.toks?f(s.toks,0):'–')}${row('Throughput',s.tps?`${f(s.tps,0)} ${s.tpsUnit} ${srcBadge(s)}`:'–')}
     ${s.ef.peak!=null?row('Peak GPU memory',`${gb(s.ef.peak)}${s.ef.allocSeries.length?` <small>(${gb(s.ef.allocSeries.at(-1).y)} allocated)</small>`:''}`):''}
     ${s.ef.mfu!=null?row('MFU',`${s.ef.mfu.toFixed(1)}%${prefLike(r)?' <small>(can mislead for DPO-style runs)</small>':''}`):''}
     ${row('LR / scheduler',esc((c.learning_rate??'–')+' '+(c.lr_scheduler_type||'')))}${row('LoRA rank',!r.cfg?'–':c.use_peft?esc(c.lora_r??'?'):'full FT')}</dl>
     ${!r.state?'<p><span class="chip chip--solid">Config only</span> <span class="fineprint">Add its trainer_state.json</span></p>':''}${!r.cfg?'<p class="fineprint">Drop the matching .yaml to see the config.</p>':''}
-    ${r.state?`<div class="x-run__foot"><button class="btn x-press" type="button" data-card="${i}">Results card</button></div>`:''}`;
+    ${r.state&&(s.first!=null||fin(s.rwFirst))?`<div class="x-run__foot"><button class="btn x-press" type="button" data-card="${i}">Results card</button></div>`:''}`;
     box.appendChild(d)});
   box.querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{runs.splice(+b.dataset.i,1);dropHash();render()});
   box.querySelectorAll('button[data-card]').forEach(b=>b.onclick=()=>resultsCard(+b.dataset.card));
@@ -1949,6 +1963,13 @@ function cost(){const rate=rateV(),n=nGpu();
 function tick(v,i,ticks){const a=Math.abs(v);if(a&&a<1e-3)return v.toExponential(1);if(a>=1e6)return +(v/1e6).toFixed(2)+'M';return Chart.Ticks.formatters.numeric.call(this,v,i,ticks);}
 const fmtVal=v=>{const a=Math.abs(v);return a&&a<1e-3?v.toExponential(3):a>=1e4?Math.round(v).toLocaleString():+v.toFixed(4)};
 const shortName=n=>n.length>28?n.slice(0,26)+'…':n;
+/* Long runs (thousands of points) are thinned to about 1,500 points per line for drawing: each bucket keeps its first, lowest and highest point, so spikes stay visible. */
+function thin(a,max=1500){if(a.length<=max)return a;const per=Math.ceil(a.length/(max/3)),out=[];
+  for(let j=0;j<a.length;j+=per){const b=a.slice(j,j+per);let lo=null,hi=null;b.forEach(p=>{if(!fin(p.y))return;if(!lo||p.y<lo.y)lo=p;if(!hi||p.y>hi.y)hi=p});
+    const keep=new Set([b[0],lo,hi,...b.filter(p=>!fin(p.y))].filter(Boolean));b.forEach(p=>{if(keep.has(p))out.push(p)})}
+  const last=a.at(-1);if(out.at(-1)!==last)out.push(last);return out}
+/* The palette has 7 colours; runs 8+ reuse them with a dashed line. */
+const dashFor=i=>i>=COLORS.length?[6,3]:undefined;
 function drawCharts(){
   const keys=new Set();runs.forEach(r=>(r.state?.log_history||[]).forEach(e=>Object.entries(e).forEach(([k,v])=>{if(typeof v==='number'&&!['step','epoch','total_flos','train_runtime','train_samples_per_second','train_steps_per_second','train_loss'].includes(k))keys.add(k)})));
   /* Memory keys get their own GPU memory chart; avg_* efficiency keys repeat their step_* twins, so they are not charted twice. */
@@ -1960,14 +1981,14 @@ function drawCharts(){
   ordered.forEach(k=>{const mem=k==='__mem';const withK=mem?memRuns:runs.filter(r=>(r.state?.log_history||[]).some(e=>k in e));
     const d=document.createElement('figure');d.className='chart';
     if(mem){const pks=memRuns.map(r=>eff(r).peak).filter(v=>v!=null);
-      d.innerHTML=`<figcaption class="chart__cap">GPU memory${pks.length?`, peaking at ${Math.max(...pks).toFixed(1)} GB`:''}<small>peak_allocated_gb (solid) and allocated_gb (dashed) by step, GB · Measured by Halo · ${withK.length} run${withK.length===1?'':'s'}</small></figcaption><div class="chart__canvas"><canvas role="img" aria-label="GPU memory by step for ${esc(withK.map(r=>r.name).join(', '))}${pks.length?`, peak ${Math.max(...pks).toFixed(1)} GB`:''}"></canvas></div>`}
+      const pkMax=maxOf(pks);d.innerHTML=`<figcaption class="chart__cap">GPU memory${pks.length?`, peaking at ${pkMax.toFixed(1)} GB`:''}<small>peak_allocated_gb (solid) and allocated_gb (dashed) by step, GB · Measured by Halo · ${withK.length} run${withK.length===1?'':'s'}</small></figcaption><div class="chart__canvas"><canvas role="img" aria-label="GPU memory by step for ${esc(withK.map(r=>r.name).join(', '))}${pks.length?`, peak ${pkMax.toFixed(1)} GB`:''}"></canvas></div>`}
     else d.innerHTML=`<figcaption class="chart__cap">${esc(k)}<small>By step · ${withK.length} run${withK.length===1?'':'s'}</small></figcaption><div class="chart__canvas"><canvas role="img" aria-label="${esc(k)} by step for ${esc(withK.map(r=>r.name).join(', '))}"></canvas></div>`;
     wrap.appendChild(d);
     const sets=mem?memRuns.flatMap(r=>{const i=runs.indexOf(r),e=eff(r),pre=memRuns.length>1?shortName(r.name)+' · ':'';
-        return [{label:pre+'Peak allocated',borderColor:col(i),backgroundColor:col(i),pointRadius:0,data:e.peakSeries},
-          {label:pre+'Allocated',borderColor:col(i),backgroundColor:col(i),borderDash:[4,4],pointRadius:0,data:e.allocSeries}]}).filter(ds=>ds.data.length)
-      :runs.map((r,i)=>({label:shortName(r.name),_name:r.name,borderColor:col(i),backgroundColor:col(i),pointRadius:k==='eval_loss'?3:0,
-      data:(r.state?.log_history||[]).filter(e=>k in e&&fin(e.step)).map(e=>({x:e.step,y:fin(e[k])?e[k]:null}))})).filter(ds=>ds.data.length);
+        return [{label:pre+'Peak allocated',borderColor:col(i),backgroundColor:col(i),pointRadius:0,data:thin(e.peakSeries)},
+          {label:pre+'Allocated',borderColor:col(i),backgroundColor:col(i),borderDash:[4,4],pointRadius:0,data:thin(e.allocSeries)}]}).filter(ds=>ds.data.length)
+      :runs.map((r,i)=>({label:shortName(r.name),_name:r.name,borderColor:col(i),backgroundColor:col(i),borderDash:dashFor(i),pointRadius:k==='eval_loss'?3:0,
+      data:thin((r.state?.log_history||[]).filter(e=>k in e&&fin(e.step)).map(e=>({x:e.step,y:fin(e[k])?e[k]:null})))})).filter(ds=>ds.data.length);
     /* A run with a single logged point has no line to draw, so show the point. */
     sets.forEach(ds=>{if(ds.data.filter(p=>p.y!=null).length===1&&!ds.pointRadius)ds.pointRadius=3});
     if(k==='loss'||k==='grad_norm')runs.forEach(r=>{const hc=health(r),at=new Set(k==='loss'?hc.lossSpikes:hc.gradSpikes);if(!at.size)return;
@@ -1979,7 +2000,7 @@ function drawCharts(){
     const xMax=maxStep();
     charts[k]=new Chart(d.querySelector('canvas'),{type:'line',data:{datasets:sets},
       options:{animation:false,parsing:false,plugins:{legend:{display:sets.length>1},tooltip:{callbacks:{title:items=>'Step '+Math.round(items[0].parsed.x),label:ctx=>`${ctx.dataset._name||ctx.dataset.label}: ${fmtVal(ctx.parsed.y)}${mem?' GB':''}`}}},
-        scales:{x:{type:'linear',min:0,max:xMax||undefined,title:{display:true,text:'step'}},y:{suggestedMin:ys.length?Math.min(...ys):undefined,suggestedMax:ys.length?Math.max(...ys):undefined,ticks:{callback:tick}}}}})});
+        scales:{x:{type:'linear',min:0,max:xMax||undefined,title:{display:true,text:'step'}},y:{suggestedMin:ys.length?minOf(ys):undefined,suggestedMax:ys.length?maxOf(ys):undefined,ticks:{callback:tick}}}}})});
 }
 /* Python writes NaN/Infinity as bare tokens; keep them so the health check can flag them. */
 function parseJson(t){try{return JSON.parse(t)}catch(e){
@@ -2013,23 +2034,26 @@ async function resultsCard(i){const r=runs[i];if(!r)return;const s=summary(r),c=
     text(`Halo saved ~$${sv.saved.toFixed(2)} (${sv.hSaved.toFixed(1)} h) vs TRL`,P+24,230,`500 26px ${SANS}`,ink,colW-24);}
   if(dr)text(`Grade ${dr.grade}: ${dr.reason}`,P,sv?262:230,`400 19px ${SANS}`,ink2,colW);
   /* loss first → last */
-  const drop=(fin(s.first)&&fin(s.last)&&s.first)?(1-s.last/s.first)*100:null;
-  text('LOSS',P,300,`500 16px ${SANS}`,ink2);
-  x.font=`600 56px ${SANS}`;const lossTxt=`${f(s.first)} → ${f(s.last)}`;text(lossTxt,P,360,`600 56px ${SANS}`,ink);
+  /* GRPO-style runs: loss sits near zero, so the card shows the reward trend instead. */
+  const byRw=isRL(r)&&fin(s.rwFirst),key=byRw?'reward':'loss',a0=byRw?s.rwFirst:s.first,a1=byRw?s.rwLast:s.last;
+  const drop=byRw?(Math.abs(a0)>1e-9?-(a1-a0)/Math.abs(a0)*100:null):dropPct(s.first,s.last);
+  text(byRw?'REWARD':'LOSS',P,300,`500 16px ${SANS}`,ink2);
+  x.font=`600 56px ${SANS}`;const lossTxt=`${f(a0)} → ${f(a1)}`;text(lossTxt,P,360,`600 56px ${SANS}`,ink);
   const lw=x.measureText(lossTxt).width;
-  if(drop!=null)text(`${drop>=0?'−':'+'}${Math.abs(drop).toFixed(1)}%`,P+lw+20,360,`500 30px ${SANS}`,run);
+  /* Secondary ink, not the run colour: several palette colours are too pale for text on the light card. */
+  if(drop!=null)text(`${drop>=0?'−':'+'}${Math.abs(drop).toFixed(1)}%`,P+lw+20,360,`500 30px ${SANS}`,ink2);
   /* sparkline */
-  const L=(r.state?.log_history||[]).filter(e=>'loss' in e&&fin(e.loss));
+  const L=(r.state?.log_history||[]).filter(e=>fin(e[key])&&fin(e.step)).map(e=>({step:e.step,loss:e[key]}));
   const bx=760,by=250,bw=W-P-bx,bh=110;x.fillStyle=panel;x.beginPath();if(x.roundRect)x.roundRect(bx-16,by-16,bw+32,bh+32,16);else x.rect(bx-16,by-16,bw+32,bh+32);x.fill();
-  if(L.length>1){const s0=L[0].step,s1=L.at(-1).step||1,lo=Math.min(...L.map(e=>e.loss)),hi=Math.max(...L.map(e=>e.loss));
+  if(L.length>1){const s0=L[0].step,s1=L.at(-1).step||1,lo=minOf(L.map(e=>e.loss)),hi=maxOf(L.map(e=>e.loss));
     const px=e=>bx+(s1===s0?0:(e.step-s0)/(s1-s0))*bw,py=e=>by+(hi===lo?bh/2:(hi-e.loss)/(hi-lo)*bh);
     x.beginPath();L.forEach((e,j)=>j?x.lineTo(px(e),py(e)):x.moveTo(px(e),py(e)));
     x.save();x.lineTo(px(L.at(-1)),by+bh);x.lineTo(px(L[0]),by+bh);x.closePath();x.globalAlpha=0.14;x.fillStyle=run;x.fill();x.restore();
     x.beginPath();L.forEach((e,j)=>j?x.lineTo(px(e),py(e)):x.moveTo(px(e),py(e)));x.strokeStyle=run;x.lineWidth=3;x.lineJoin='round';x.lineCap='round';x.stroke();
-    const sp=new Set(hc.lossSpikes);x.fillStyle=red;L.filter(e=>sp.has(e.step)).forEach(e=>{x.beginPath();x.arc(px(e),py(e),5,0,Math.PI*2);x.fill()});}
+    const sp=new Set(byRw?[]:hc.lossSpikes);x.fillStyle=red;L.filter(e=>sp.has(e.step)).forEach(e=>{x.beginPath();x.arc(px(e),py(e),5,0,Math.PI*2);x.fill()});}
   /* stats row */
   const rate=rateV(),n=nGpu(),costTxt=s.rt?'$'+(s.rt/3600*n*rate).toFixed(2):'–';
-  const stats=[['BEST EVAL LOSS',f(s.bestEval)],[s.measured?(s.tpsUnit==='tok/s per GPU'?'TOK/S PER GPU · MEASURED':'TOK/S CLUSTER · MEASURED'):'TOK/S · ESTIMATED',s.tps?f(s.tps,0):'–'],['RUNTIME',hrs(s.rt)],['COST ESTIMATE',costTxt]];
+  const stats=[['BEST EVAL LOSS',f(s.bestEval)],[(s.tpsUnit==='tok/s per GPU'?'TOK/S PER GPU':'TOK/S CLUSTER')+(s.measured?' · MEASURED':' · ESTIMATED'),s.tps?f(s.tps,0):'–'],['RUNTIME',hrs(s.rt)],['COST ESTIMATE',costTxt]];
   x.fillStyle=line;x.fillRect(P,392,W-2*P,1);
   const cw=(W-2*P)/4;stats.forEach(([k,v],j)=>{text(k,P+j*cw,436,`500 16px ${SANS}`,ink2);text(v,P+j*cw,486,`600 38px ${SANS}`,ink,cw-20)});
   if(s.rt)text(`${gpuTxt(n)} × $${rate.toFixed(2)}/h`,P+3*cw,516,`400 16px ${MONO}`,ink2,cw-20);
@@ -2037,8 +2061,8 @@ async function resultsCard(i){const r=runs[i];if(!r)return;const s=summary(r),c=
   text('Halo Run Dashboard · built on White Circle Halo',P,592,`500 20px ${SANS}`,ink2,W-2*P-260);
   x.textAlign='right';text(s.steps!=null?`${s.steps} steps`:'',W-P,592,`400 18px ${MONO}`,ink2);x.textAlign='left';
   const url=cv.toDataURL('image/png');
-  $('#cardimgbox').innerHTML=`<img src="${url}" width="1200" height="630" alt="${esc(`Results card for ${r.name}: loss ${f(s.first)} to ${f(s.last)}, best eval loss ${f(s.bestEval)}, cost ${costTxt}${dr?`, Doctor grade ${dr.grade}`:''}${sv?`, Halo saved about $${sv.saved.toFixed(2)} vs TRL`:''}`)}">`;
-  cardPng={url,name:r.name.replace(/[^\w.-]+/g,'-')+'-results.png'};cardMsg('');
+  $('#cardimgbox').innerHTML=`<img src="${url}" width="1200" height="630" alt="${esc(`Results card for ${r.name}: ${key} ${f(a0)} to ${f(a1)}, best eval loss ${f(s.bestEval)}, cost ${costTxt}${dr?`, Doctor grade ${dr.grade}`:''}${sv?`, Halo saved about $${sv.saved.toFixed(2)} vs TRL`:''}`)}">`;
+  cardPng={url,name:(r.name.replace(/[\\/:*?"<>|\u0000-\u001f\s]+/g,'-').replace(/^[-.]+|-+$/g,'')||'run')+'-results.png'};cardMsg('');
   $('#cardmodal-title').textContent='Results card · '+r.name;
   const m=$('#cardmodal');if(m.showModal)m.showModal();else m.setAttribute('open','');}
 let cardPng=null;
@@ -2085,7 +2109,11 @@ $('#demo').onclick=()=>{hideMsg();dropHash();loadDemo()};
 $('#clear').onclick=()=>{runs=[];hideMsg();history.replaceState(null,'',location.pathname+location.search);render()};
 $('#share').onclick=async()=>{
   if(!runs.length){showMsg('<span class="x-msg__text">Load at least one run before sharing.</span>','error');return}
-  const slim=runs.map(r=>({n:r.name,c:r.cfg,...(r.state?{}:{x:1}),h:(r.state?.log_history||[]).filter((e,i,a)=>a.length<400||i%Math.ceil(a.length/400)===0||!('loss' in e)),g:r.state?.global_step}));
+  /* Long runs are thinned to about 400 loss rows; the first and last loss rows and every flagged step are always kept, so the cards and grades match. */
+  const slim=runs.map(r=>{const a=r.state?.log_history||[],hc=r.state?health(r):null,flag=new Set(hc?[...hc.lossSpikes,...hc.gradSpikes,...hc.nan]:[]);
+    const li=a.map((e,i)=>'loss' in e?i:-1).filter(i=>i>=0),keep=new Set([li[0],li.at(-1)]),every=Math.ceil(a.length/400);
+    return {n:r.name,c:r.cfg,...(r.state?{}:{x:1}),h:a.filter((e,i)=>a.length<400||i%every===0||!('loss' in e)||keep.has(i)||flag.has(e.step)),g:r.state?.global_step}});
+  slim[0]._s={gpu:$('#gpu').value,n:$('#ngpu').value,rate:$('#rate').value,mem:$('#gpumem').value,vs};
   const url=location.origin+location.pathname+location.search+'#'+btoa(unescape(encodeURIComponent(JSON.stringify(slim))));
   try{history.replaceState(null,'',url)}catch(e){}
   const kb=Math.round(url.length/1024);let copied=false;
@@ -2096,7 +2124,7 @@ const sel=$('#gpu');Object.keys(GPUS).forEach(g=>sel.add(new Option(`${g} · $${
 $('#rate').oninput=cost;$('#ngpu').oninput=cost;
 /* ---------- Run Replay ---------- */
 const RED='var(--fill-system-red)';
-function maxStep(){let m=0;runs.forEach(r=>(r.state?.log_history||[]).forEach(e=>{if(fin(e.step)&&e.step>m)m=e.step}));return m}
+function maxStep(){let m=0;runs.forEach(r=>{const s=summary(r).steps;if(fin(s)&&s>m)m=s;(r.state?.log_history||[]).forEach(e=>{if(fin(e.step)&&e.step>m)m=e.step})});return m}
 const fmtLR=v=>fin(v)?(v===0?'0':Math.abs(v)<1e-2?v.toExponential(2):String(+v.toFixed(4))):'–';
 const fmtN=(v,d=3)=>v==null?'–':!fin(v)?'NaN':(+v).toFixed(d);
 function warmEnd(r){const lr=(r.state?.log_history||[]).filter(e=>fin(e.learning_rate));if(lr.length<3)return null;
@@ -2110,7 +2138,7 @@ function events(){const out=[];runs.forEach((r,i)=>{const h=r.state?.log_history
   hc.lossSpikes.slice(0,3).forEach(s=>add(s,'Loss spike',`At step ${s}`,1));
   hc.gradSpikes.slice(0,3).forEach(s=>add(s,'Grad norm spike',`At step ${s}`,1));
   hc.nan.slice(0,3).forEach(s=>add(s,'NaN / Inf',`Non-finite value at step ${s}`,1));
-  const L=h.filter(e=>'loss' in e),end=Math.max(...h.map(e=>e.step||0));
+  const L=h.filter(e=>'loss' in e),end=maxOf(h.map(e=>fin(e.step)?e.step:0),0);
   add(end,'Run finished',`Step ${end}${L.length?` · final loss ${fmtN(L.at(-1).loss)}`:''}`)});
   return out.sort((a,b)=>a.step-b.step)}
 const RP={cur:0,max:0,playing:false,speed:1,last:0,raf:0,ev:[],shown:-1};
@@ -2122,7 +2150,7 @@ function replayInit(){pause();RP.max=maxStep();RP.cur=RP.max;RP.ev=events();RP.s
 function applyReplay(){const cur=RP.cur,end=cur>=RP.max;
   Object.values(charts).forEach(ch=>{ch.data.datasets.forEach(ds=>{const full=ds._full;if(!full)return;
     if(end){ds.data=full;return}
-    let n=0;while(n<full.length&&full[n].x<=cur)n++;const vis=full.slice(0,n),a=vis[n-1],b=full[n];
+    let lo=0,hi=full.length;while(lo<hi){const m=(lo+hi)>>1;if(full[m].x<=cur)lo=m+1;else hi=m}const n=lo;const vis=full.slice(0,n),a=vis[n-1],b=full[n];
     if(ds._interp&&a&&b&&fin(a.y)&&fin(b.y)&&b.x>a.x)vis.push({x:cur,y:a.y+(b.y-a.y)*(cur-a.x)/(b.x-a.x)});
     ds.data=vis});ch.update('none')});
   rpScrub.value=Math.round(cur);readout()}
@@ -2160,10 +2188,16 @@ const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
 const pct=v=>(Math.abs(v)>=10?Math.round(v):+v.toFixed(1))+'%';
 function doctor(r){const h=r.state?.log_history||[];const Lh=h.filter(e=>fin(e.loss));if(Lh.length<2)return null;
   const c=r.cfg||{},hc=health(r),s=summary(r),out=[],issues=[];const say=(t,kind,p)=>out.push({t,kind,p});
-  const L=Lh.map(e=>e.loss),first=L[0],last=L.at(-1),drop=(1-last/first)*100;
+  const L=Lh.map(e=>e.loss),first=L[0],last=L.at(-1),dp=dropPct(first,last),drop=dp??(last>first?-1:0);
   const k=Math.max(2,Math.round(L.length*0.15)),tail=L.length>=2*k+1?(1-mean(L.slice(-k))/mean(L.slice(-2*k,-k)))*100:0;
   const span=`(${fmtN(first)} → ${fmtN(last)})`;
-  if(drop<0){say(`Loss rose ${pct(-drop)} ${span}, so the model is not learning; check the learning rate and the data.`,'bad',0);issues.push(['loss rising',2])}
+  const RW=h.filter(e=>fin(e.reward)),rl=isRL(r)&&RW.length>=2;
+  if(rl){const a=RW[0].reward,b=RW.at(-1).reward,d=b-a,rel=Math.abs(a)>1e-9?d/Math.abs(a)*100:null,ch=rel==null?`${d>=0?'+':''}${fmtN(d)}`:`${d>=0?'+':'−'}${pct(Math.abs(rel))}`;
+    if(d<0){say(`Reward fell ${ch} (${fmtN(a)} → ${fmtN(b)}), so the policy is getting worse; check the reward functions and the learning rate.`,'bad',0);issues.push(['reward falling',2])}
+    else if(rel!=null&&rel<5){say(`Reward rose only ${ch} (${fmtN(a)} → ${fmtN(b)}); the learning rate or the number of generations may be too low.`,'warn',0);issues.push(['reward rose under 5%',1])}
+    else say(`Reward rose ${ch} (${fmtN(a)} → ${fmtN(b)}). For GRPO-style runs loss sits near zero, so the reward trend is the signal.`,'good',0)}
+  else if(dp==null&&first<=0)say(`Loss went from ${fmtN(first)} to ${fmtN(last)}; it starts at or below zero, so a % change is not meaningful.`,'warn',0);
+  else if(drop<0){say(`Loss rose ${pct(-drop)} ${span}, so the model is not learning; check the learning rate and the data.`,'bad',0);issues.push(['loss rising',2])}
   else if(drop<10){say(`Loss fell only ${pct(drop)} ${span}; the learning rate may be too low.`,'warn',0);issues.push(['loss fell under 10%',1])}
   else if(tail>1)say(`Loss fell ${pct(drop)} ${span} and was still dropping at the end, so more steps would likely help.`,'good',0);
   else say(`Loss fell ${pct(drop)} ${span} and levelled off near the end, so more steps would add little.`,'good',0);
@@ -2191,7 +2225,7 @@ function doctor(r){const h=r.state?.log_history||[];const Lh=h.filter(e=>fin(e.l
     else if(a>=60)say(`Reward accuracy reached ${a}%, so the preference signal is only partly learned; more steps or cleaner pairs may help.`,'warn',2);
     else{say(`Reward accuracy is ${a}%, close to chance, so the preference signal is not being learned.`,'bad',2);issues.push(['reward accuracy under 60%',1])}}
   if(s.tps){const t=`${Math.round(s.tps).toLocaleString()} ${s.tpsUnit} (${s.measured?'measured by Halo':'estimated from tokens seen'})`;
-    if(r.cfg&&c.packing!==true)say(`Throughput was ${t}; enabling packing could raise it.`,'warn',4);
+    if(r.cfg&&c.packing!==true&&!isRL(r))say(`Throughput was ${t}; enabling packing could raise it.`,'warn',4);
     else if(c.packing===true)say(`Throughput was ${t} with packing on.`,'good',7)}
   const ef=s.ef,cap=+$('#gpumem').value||80;
   if(ef.peak!=null){const share=ef.peak/cap*100;
@@ -2202,17 +2236,17 @@ function doctor(r){const h=r.state?.log_history||[];const Lh=h.filter(e=>fin(e.l
   if(out.length<3)say(`Logged ${Lh.length} loss points over ${total} steps.`,'good',9);
   const keep=new Set(out.map((x,j)=>({x,j})).sort((a,b)=>a.x.p-b.x.p||a.j-b.j).slice(0,5).map(o=>o.x));
   const pen=issues.reduce((a,x)=>a+x[1],0),gi=Math.min(3,pen);
-  const reason=pen?`Down ${pen} letter${pen>1?'s':''}: ${issues.map(x=>x[0]).join(', ')}.`:`Clean run: loss fell ${pct(drop)} with no spikes, NaNs or overfitting.`;
-  const tip=!ef.any&&c.enable_efficiency_metrics!==true;
+  const reason=pen?`Down ${pen} letter${pen>1?'s':''}: ${issues.map(x=>x[0]).join(', ')}.`:rl?'Clean run: reward rose with no NaNs or overfitting.':dp==null?'No issues found: no spikes, NaNs or overfitting.':`Clean run: loss fell ${pct(drop)} with no spikes, NaNs or overfitting.`;
+  const tip=!ef.any&&c.enable_efficiency_metrics!==true?'eff':(ef.any&&!ef.hasMfu&&c.report_mfu_diagnostics!==true?'mfu':null);
   return {grade:'ABCD'[gi],reason,color:[KIND.good,KIND.good,KIND.warn,KIND.bad][gi],lines:out.filter(x=>keep.has(x)),tip}}
-const EFF_LINE='enable_efficiency_metrics: true';
+const EFF_LINE='enable_efficiency_metrics: true',MFU_LINE='report_mfu_diagnostics: true';
 function doctorAll(){const html=runs.map((r,i)=>{const d=doctor(r);if(!d)return '';
   return `<article class="x-doc"><div class="x-doc__head"><div><h3><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</h3><p class="x-doc__reason">${esc(d.reason)}</p></div><span class="x-grade" style="--d:${d.color}" role="img" aria-label="Grade ${d.grade}">${d.grade}</span></div>
   <ul>${d.lines.map(l=>`<li style="--d:${KIND[l.kind]}">${esc(l.t)}</li>`).join('')}</ul>
-  ${d.tip?`<div class="x-tip"><p>Turn on real speed and memory numbers: add <code>${EFF_LINE}</code> to your YAML.${prefLike(r)?' For DPO-style runs tokens/s is reliable; utilization figures can mislead.':''}</p><div class="x-tip__row"><button class="btn x-press" type="button" data-copy-eff>Copy line</button><span class="x-tip__msg" role="status" aria-live="polite"></span></div></div>`:''}</article>`}).join('');
+  ${d.tip?`<div class="x-tip"><p>${d.tip==='mfu'?`Add MFU to the speed numbers: add <code>${MFU_LINE}</code> to your YAML.`:`Turn on real speed and memory numbers: add <code>${EFF_LINE}</code> to your YAML.`}${prefLike(r)?' For DPO-style runs tokens/s is reliable; utilization figures can mislead.':''}</p><div class="x-tip__row"><button class="btn x-press" type="button" data-copy-eff="${d.tip==='mfu'?MFU_LINE:EFF_LINE}">Copy line</button><span class="x-tip__msg" role="status" aria-live="polite"></span></div></div>`:''}</article>`}).join('');
   $('#docout').innerHTML=html||'<p class="x-sec-empty">Load a run with a trainer_state.json to get its diagnosis.</p>';
   $('#docout').querySelectorAll('[data-copy-eff]').forEach(b=>b.onclick=async()=>{const m=b.nextElementSibling;let ok=false;
-    try{await navigator.clipboard.writeText(EFF_LINE);ok=true}catch(e){}
+    try{await navigator.clipboard.writeText(b.dataset.copyEff||EFF_LINE);ok=true}catch(e){}
     if(ok){b.textContent='Copied';m.textContent='';setTimeout(()=>{b.textContent='Copy line'},2000)}
     else{m.textContent='Copying is blocked here; select the line above and copy it.';const code=b.closest('.x-tip').querySelector('code');
       try{const rg=document.createRange();rg.selectNodeContents(code);const sl=getSelection();sl.removeAllRanges();sl.addRange(rg)}catch(e){}}})}
@@ -2221,7 +2255,7 @@ $('#gpumem').oninput=()=>{doctorAll()};
 function runCost(r){const s=summary(r),rate=rateV(),n=nGpu();return s.rt?s.rt/3600*n*rate:null}
 function arena(){const box=$('#arenaout');
   const rows=runs.filter(r=>r.state).map(r=>{const i=runs.indexOf(r),s=summary(r),L=(r.state.log_history||[]).filter(e=>fin(e.loss));
-    const drop=L.length>1&&L[0].loss?(1-L.at(-1).loss/L[0].loss)*100:null,cost=runCost(r);
+    const drop=L.length>1?dropPct(L[0].loss,L.at(-1).loss):null,cost=runCost(r);
     return {r,i,s,drop,cost,lpd:drop!=null&&cost>0?drop/cost:null}});
   if(!rows.length){box.innerHTML='<p class="x-sec-empty">Load runs to rank them.</p>';return}
   rows.sort((a,b)=>((b.lpd??-1e18)-(a.lpd??-1e18))||((a.s.bestEval??1e18)-(b.s.bestEval??1e18)));
@@ -2229,7 +2263,7 @@ function arena(){const box=$('#arenaout');
   const H=['Learning per $','Loss drop','Best eval loss','Tokens/sec','Cost'];
   box.innerHTML=`<div class="table-wrap"><table><thead><tr><th scope="col">Run</th>${H.map(x=>`<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${rows.map((x,j)=>{const v=[
       x.lpd!=null?(x.lpd>=10?x.lpd.toFixed(1):x.lpd.toFixed(2))+' %/$':'–',x.drop!=null?x.drop.toFixed(1)+'%':'–',f(x.s.bestEval),
-      x.s.tps?`${Math.round(x.s.tps).toLocaleString()}${x.s.measured&&x.s.tpsUnit!=='tok/s per GPU'?' <small>cluster</small>':x.s.measured?' <small>per GPU</small>':''} ${srcBadge(x.s)}`:'–',x.cost!=null?'$'+x.cost.toFixed(2):'–'];
+      x.s.tps?`${Math.round(x.s.tps).toLocaleString()}${x.s.tpsUnit==='tok/s per GPU'?' <small>per GPU</small>':' <small>cluster</small>'} ${srcBadge(x.s)}`:'–',x.cost!=null?'$'+x.cost.toFixed(2):'–'];
     return `<tr${x===top?' class="is-highlight"':''}><th scope="row">${x===top?'<span class="x-trophy" aria-hidden="true">🏆</span>':`${j+1}. `}<span class="x-swatch" style="--c:${col(x.i)};display:inline-block;width:8px;height:8px;margin-right:6px" aria-hidden="true"></span>${esc(x.r.name)}${x===top?'<small>Most efficient run</small>':''}</th>${v.map((c,k)=>`<td data-label="${H[k]}"${k===0?' class="num"':''}>${c}</td>`).join('')}</tr>`}).join('')}</tbody></table></div>`}
 /* ---------- Halo Savings ---------- */
 const VS={trl:{x:3.82,name:'TRL'},mb:{x:3.57,name:'Megatron Bridge'}};let vs='trl';
@@ -2241,7 +2275,7 @@ function savings(){const box=$('#saveout'),tot=$('#savetotal'),v=VS[vs];
   box.innerHTML=list.map(({r,i,sv})=>{const s=summary(r),t=s.tps?Math.round(s.tps).toLocaleString():null,tb=s.tps?Math.round(s.tps/v.x).toLocaleString():null;
     return `<article class="x-save"><h3><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</h3>
     <p class="x-save__fig">~$${sv.saved.toFixed(2)}<small>saved · ${sv.hSaved.toFixed(1)} h</small></p>
-    <p>The same run on ${v.name} would take about ${sv.hBase.toFixed(1)} h and cost about $${sv.costBase.toFixed(2)}; Halo saved ~$${sv.saved.toFixed(2)} (${sv.hSaved.toFixed(1)} hours).${t?(s.measured?` Uses Halo's measured ${t} ${s.tpsUnit} instead of the estimate; ${v.name} would reach about ${tb}.`:` Throughput is estimated from tokens seen; turn on enable_efficiency_metrics for a measured figure.`):''}</p>
+    <p>The same run on ${v.name} would take about ${sv.hBase.toFixed(1)} h and cost about $${sv.costBase.toFixed(2)}; Halo saved ~$${sv.saved.toFixed(2)} (${sv.hSaved.toFixed(1)} hours).${t?(s.measured?` Halo measured ${t} ${s.tpsUnit}; at ${v.x}× slower, ${v.name} would reach about ${tb}.`:` Throughput is estimated from tokens seen; turn on enable_efficiency_metrics for a measured figure.`):''}</p>
     <dl class="x-kv"><div><dt>Halo</dt><dd>${sv.hHalo.toFixed(2)} h · $${sv.cost.toFixed(2)}</dd></div><div><dt>${v.name} at ${v.x}×</dt><dd>${sv.hBase.toFixed(2)} h · $${sv.costBase.toFixed(2)}</dd></div>
     ${t?`<div><dt>Throughput, Halo vs ${v.name}</dt><dd>${t} vs ~${tb} ${s.tpsUnit} ${srcBadge(s)}</dd></div>`:''}</dl></article>`}).join('');
   const sum=list.reduce((a,x)=>a+x.sv.saved,0),hs=list.reduce((a,x)=>a+x.sv.hSaved,0);
@@ -2262,6 +2296,9 @@ document.querySelectorAll('[data-vs]').forEach(b=>b.onclick=()=>{vs=b.dataset.vs
   addEventListener('scroll',()=>{if(!q){q=1;requestAnimationFrame(upd)}},{passive:true});upd()})();
 const HASH=location.hash.slice(1),isAnchor=/^[\w-]+$/.test(HASH)&&!!document.getElementById(HASH);
 if(HASH&&!isAnchor){try{const arr=JSON.parse(decodeURIComponent(escape(atob(HASH.replace(/-/g,'+').replace(/_/g,'/')))));if(!Array.isArray(arr))throw new Error('bad link');
+  /* Cost settings travel with the link (older links have none). */
+  const st=arr[0]&&arr[0]._s;if(st&&typeof st==='object'){if(GPUS[st.gpu])$('#gpu').value=st.gpu;['ngpu','rate','gpumem'].forEach((id,j)=>{const v=[st.n,st.rate,st.mem][j];if(v!=null&&isFinite(+v)&&+v>=0)$('#'+id).value=v});
+    if(VS[st.vs]){vs=st.vs;document.querySelectorAll('[data-vs]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.vs===vs)))}}
   arr.forEach(r=>addRun(String(r.n??'run'),r.x||(!(r.h&&r.h.length)&&r.g==null)?null:{global_step:r.g,log_history:Array.isArray(r.h)?r.h:[]},r.c&&typeof r.c==='object'?r.c:null))}
   catch(e){showMsg('<span class="x-msg__text">This share link could not be read. It may be cut off; ask for the full link, or load the demo runs.</span>','error')}}
 else if(!runs.length)loadDemo();

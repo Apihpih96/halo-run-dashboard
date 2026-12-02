@@ -42,18 +42,18 @@ flowchart LR
 
 | Feature | What you get |
 |---|---|
-| **Run cards** | Method (SFT, SFT LoRA, DPO, GRPO), model, steps, loss first to last with % drop, best eval loss, runtime, tokens seen, LR and LoRA rank |
-| **Real efficiency metrics** | Reads Halo's `EfficiencyCallback` output: tokens/s per GPU, step time, data wait, allocated and peak GPU memory, and MFU when enabled. Every number carries a **Measured by Halo** or **Estimated** badge, so you always know which is which |
-| **GPU memory chart** | Peak memory against your card's limit, with an OOM-risk warning |
+| **Run cards** | Method (SFT, SFT LoRA, DPO, GRPO), model, steps, loss first to last with % drop, best eval loss, reward first to last for GRPO-style runs, runtime, tokens seen, LR and LoRA rank |
+| **Real efficiency metrics** | Reads Halo's `EfficiencyCallback` output: tokens/s per GPU, step time, data wait, allocated and peak GPU memory, and MFU when enabled. Every tokens/s figure carries a **Measured by Halo** or **Estimated** badge, so you always know which is which. Estimates come from `num_input_tokens_seen ÷ train_runtime`, which is a cluster-wide figure, and are labelled that way |
+| **GPU memory chart** | Peak and allocated GPU memory by step. Run Doctor compares the peak with your card's memory and warns of OOM risk |
 | **Charts** | One per metric (loss, eval loss, LR, grad norm, tokens, reward accuracy and margins), all runs on the same axes |
-| **Run Doctor** | Plain-English diagnosis and an A to D grade from transparent rules, no AI calls. Tells you when to set `enable_efficiency_metrics: true` or `report_mfu_diagnostics: true`, and flags slow data loading |
+| **Run Doctor** | Plain-English diagnosis and an A to D grade from transparent rules, no AI calls. GRPO-style runs are graded on their reward trend, since their loss sits near zero. Tells you when to set `enable_efficiency_metrics: true` or `report_mfu_diagnostics: true`, and flags slow data loading |
 | **Health checks** | Loss spikes, grad-norm spikes, NaN/Inf steps, possible overfitting |
 | **Cost estimate** | Pick H100, H200, B200, A100 or L40S, the GPU count and hourly rate |
-| **Halo Savings** | What the same run would cost on TRL (3.82×) or Megatron Bridge (3.57×), from White Circle's published benchmarks, using measured throughput when Halo logged it |
+| **Halo Savings** | What the same run would cost on TRL (3.82×) or Megatron Bridge (3.57×), from White Circle's published benchmarks: runtime × speedup at your GPU count and rate. When Halo logged throughput, the measured tokens/s is shown next to the slower framework's figure |
 | **Run Arena** | Leaderboard ranking runs by learning per dollar (% loss drop ÷ cost) |
 | **Run Replay** | Watch training play back step by step, with pop-ups at warmup end, evals, best eval, spikes and NaNs |
 | **Config diff** | Exactly which YAML settings differ between runs |
-| **Share link** | Runs are packed into the URL, so a teammate opens exactly what you see |
+| **Share link** | Runs and your cost settings are packed into the URL, so a teammate opens what you see. Runs longer than about 400 logged steps are thinned, keeping the first and last loss and every flagged step |
 | **Results card** | A 1200×630 PNG to post on X or LinkedIn |
 
 ## Built with Lovable
