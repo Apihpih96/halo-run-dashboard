@@ -1804,6 +1804,8 @@ const col=i=>COLORS[i%COLORS.length];
 /* Inline messages replace alert()/prompt(), which sandboxes may block. */
 function showMsg(html,kind){const m=$('#msg');m.className='x-msg'+(kind?' is-'+kind:'');m.innerHTML=html+'<button class="btn x-press" type="button" id="msg-close">Dismiss</button>';m.hidden=false;
   $('#msg-close').onclick=()=>{m.hidden=true;m.innerHTML=''};}
+/* A share link in the address bar goes stale once the runs change, so drop it. */
+function dropHash(){if(location.hash.length>1&&!document.getElementById(location.hash.slice(1)))try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}
 function hideMsg(){const m=$('#msg');m.hidden=true;m.innerHTML='';}
 /* A small YAML reader for Halo configs (maps, lists, scalars), so the page needs no external library. */
 function parseYaml(text){
@@ -1838,10 +1840,10 @@ function method(r){const c=r.cfg||{},h=(r.state?.log_history)||[];
   if(c.loss_type||h.some(e=>'rewards/margins' in e))return 'Preference (DPO-style)';
   if(h.some(e=>'reward' in e||'completions/mean_length' in e))return 'GRPO / RL';
   return c.use_peft?'SFT (LoRA)':'SFT';}
-function summary(r){const h=r.state?.log_history||[];const fin=[...h].reverse().find(e=>'train_runtime' in e)||{};
-  const losses=h.filter(e=>'loss' in e);const ev=h.filter(e=>'eval_loss' in e);
+function summary(r){const h=r.state?.log_history||[];const fe=[...h].reverse().find(e=>'train_runtime' in e)||{};
+  const losses=h.filter(e=>fin(e.loss));const ev=h.filter(e=>fin(e.eval_loss));
   const toks=Math.max(0,...h.map(e=>e.num_input_tokens_seen||0));
-  const rt=fin.train_runtime,est=(rt&&toks)?toks/rt:null,ef=eff(r);
+  const rt=fe.train_runtime,est=(rt&&toks)?toks/rt:null,ef=eff(r);
   return {steps:r.state?.global_step,first:losses[0]?.loss,last:losses.at(-1)?.loss,
   bestEval:ev.length?Math.min(...ev.map(e=>e.eval_loss)):null,rt,toks,tpsEst:est,
   measured:ef.measured,tps:ef.measured?ef.tps:est,tpsUnit:ef.measured?ef.tpsUnit:'tok/s',tpsSrc:ef.measured?'Measured by Halo':'Estimated from tokens seen',ef}}
@@ -1873,7 +1875,7 @@ const srcBadge=s=>s.measured?`<span class="x-badge x-src" style="--d:var(--fill-
 const prefLike=r=>/Preference/.test(method(r))||/dpo|smpo|reward|distill/i.test(r.name+' '+((r.cfg||{}).loss_type||''));
 const gb=v=>v==null?'–':(+v).toFixed(1)+' GB';
 const f=(v,d=3)=>v==null||!isFinite(v)?'–':(Math.abs(v)>=1e6?(v/1e6).toFixed(1)+'M':Math.abs(v)>=1e3?(v/1e3).toFixed(1)+'k':(+v).toFixed(d));
-const hrs=s=>s==null?'–':(s/3600).toFixed(2)+' h';
+const hrs=s=>s==null?'–':s<60?(+s).toFixed(1)+' s':s<360?(s/60).toFixed(1)+' min':(s/3600).toFixed(2)+' h';
 const fin=v=>typeof v==='number'&&Number.isFinite(v);
 const med=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
 /* Health checks computed from log_history. */
@@ -1902,21 +1904,21 @@ function healthHtml(hc){const steps=a=>(a.length>3?a.slice(0,3).join(', ')+` +${
 function render(){
   const box=$('#runs');box.innerHTML='';
   runs.forEach((r,i)=>{const s=summary(r),c=r.cfg||{};const d=document.createElement('article');d.className='x-run';d.style.setProperty('--c',col(i));
-    const drop=(s.first&&s.last)?((1-s.last/s.first)*100).toFixed(1)+'%':'–';
+    const dv=(fin(s.first)&&fin(s.last)&&s.first)?(1-s.last/s.first)*100:null,drop=dv==null?'–':(dv>=0?'−':'+')+Math.abs(dv).toFixed(1)+'%';
     const row=(k,v)=>`<div><dt>${k}</dt><dd>${v}</dd></div>`;
     d.innerHTML=`<div class="x-run__head"><h3><span class="x-swatch" aria-hidden="true"></span>${esc(r.name)}</h3><button class="btn x-press" type="button" data-i="${i}" aria-label="Remove ${esc(r.name)}">Remove</button></div>
     <p><span class="pill">${method(r)}</span></p>
     ${r.state?healthHtml(health(r)):''}
     <dl class="x-kv">${row('Model',esc(c.model_name_or_path||'–'))}${row('Steps',s.steps??'–')}
-    ${row('Loss',`${f(s.first)} → ${f(s.last)} <small>(−${drop})</small>`)}${row('Best eval loss',f(s.bestEval))}
-    ${row('Runtime',hrs(s.rt))}${row('Tokens seen',f(s.toks,0))}${row('Throughput',s.tps?`${f(s.tps,0)} ${s.tpsUnit} ${srcBadge(s)}`:'–')}
+    ${row('Loss',s.first==null?'–':`${f(s.first)} → ${f(s.last)} <small>(${drop})</small>`)}${row('Best eval loss',f(s.bestEval))}
+    ${row('Runtime',hrs(s.rt))}${row('Tokens seen',s.toks?f(s.toks,0):'–')}${row('Throughput',s.tps?`${f(s.tps,0)} ${s.tpsUnit} ${srcBadge(s)}`:'–')}
     ${s.ef.peak!=null?row('Peak GPU memory',`${gb(s.ef.peak)}${s.ef.allocSeries.length?` <small>(${gb(s.ef.allocSeries.at(-1).y)} allocated)</small>`:''}`):''}
     ${s.ef.mfu!=null?row('MFU',`${s.ef.mfu.toFixed(1)}%${prefLike(r)?' <small>(can mislead for DPO-style runs)</small>':''}`):''}
-    ${row('LR / scheduler',esc((c.learning_rate??'–')+' '+(c.lr_scheduler_type||'')))}${row('LoRA rank',c.use_peft?esc(c.lora_r??'?'):'full FT')}</dl>
+    ${row('LR / scheduler',esc((c.learning_rate??'–')+' '+(c.lr_scheduler_type||'')))}${row('LoRA rank',!r.cfg?'–':c.use_peft?esc(c.lora_r??'?'):'full FT')}</dl>
     ${!r.state?'<p><span class="chip chip--solid">Config only</span> <span class="fineprint">Add its trainer_state.json</span></p>':''}${!r.cfg?'<p class="fineprint">Drop the matching .yaml to see the config.</p>':''}
     ${r.state?`<div class="x-run__foot"><button class="btn x-press" type="button" data-card="${i}">Results card</button></div>`:''}`;
     box.appendChild(d)});
-  box.querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{runs.splice(+b.dataset.i,1);render()});
+  box.querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{runs.splice(+b.dataset.i,1);dropHash();render()});
   box.querySelectorAll('button[data-card]').forEach(b=>b.onclick=()=>resultsCard(+b.dataset.card));
   $('#empty').hidden=runs.length>0;
   $('#costbox').hidden=!runs.some(r=>summary(r).rt);cost();diff();drawCharts();doctorAll();replayInit();
@@ -1939,12 +1941,14 @@ function diff(){const box=$('#diffbox');const rs=runs.map((r,i)=>({r,i})).filter
       :`<td data-label="${names[j]}"${row.same?' class="muted"':''}>${row.same?'':`<span class="x-swatch" style="--c:${col(rs[j].i)}" aria-hidden="true"></span>`}${esc(cval(v))}</td>`).join('')}</tr>`).join('')
       :`<tr><td class="muted" colspan="${rs.length+1}">Every key matches. Use Show all keys to see them.</td></tr>`}</tbody>`;}
 $('#diffall').onclick=()=>{diffAll=!diffAll;diff()};
-function cost(){const rate=+$('#rate').value||0,n=+$('#ngpu').value||0;
+const rateV=()=>Math.max(0,+$('#rate').value||0),nGpu=()=>Math.max(0,Math.floor(+$('#ngpu').value||0)),gpuTxt=n=>n+' GPU'+(n===1?'':'s');
+function cost(){const rate=rateV(),n=nGpu();
   $('#costout').innerHTML=runs.map((r,i)=>{const s=summary(r);if(!s.rt)return '';const h=s.rt/3600;
-    return `<div><span class="x-costs__name"><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</span><span class="x-costs__fig">$${(h*n*rate).toFixed(2)}</span><span class="x-costs__calc">${h.toFixed(2)} h × ${n} GPUs × $${rate.toFixed(2)}</span></div>`}).join('');
+    return `<div><span class="x-costs__name"><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</span><span class="x-costs__fig">$${(h*n*rate).toFixed(2)}</span><span class="x-costs__calc">${hrs(s.rt)} × ${gpuTxt(n)} × $${rate.toFixed(2)}</span></div>`}).join('');
   arena();savings();}
 function tick(v,i,ticks){const a=Math.abs(v);if(a&&a<1e-3)return v.toExponential(1);if(a>=1e6)return +(v/1e6).toFixed(2)+'M';return Chart.Ticks.formatters.numeric.call(this,v,i,ticks);}
 const fmtVal=v=>{const a=Math.abs(v);return a&&a<1e-3?v.toExponential(3):a>=1e4?Math.round(v).toLocaleString():+v.toFixed(4)};
+const shortName=n=>n.length>28?n.slice(0,26)+'…':n;
 function drawCharts(){
   const keys=new Set();runs.forEach(r=>(r.state?.log_history||[]).forEach(e=>Object.entries(e).forEach(([k,v])=>{if(typeof v==='number'&&!['step','epoch','total_flos','train_runtime','train_samples_per_second','train_steps_per_second','train_loss'].includes(k))keys.add(k)})));
   /* Memory keys get their own GPU memory chart; avg_* efficiency keys repeat their step_* twins, so they are not charted twice. */
@@ -1959,20 +1963,22 @@ function drawCharts(){
       d.innerHTML=`<figcaption class="chart__cap">GPU memory${pks.length?`, peaking at ${Math.max(...pks).toFixed(1)} GB`:''}<small>peak_allocated_gb (solid) and allocated_gb (dashed) by step, GB · Measured by Halo · ${withK.length} run${withK.length===1?'':'s'}</small></figcaption><div class="chart__canvas"><canvas role="img" aria-label="GPU memory by step for ${esc(withK.map(r=>r.name).join(', '))}${pks.length?`, peak ${Math.max(...pks).toFixed(1)} GB`:''}"></canvas></div>`}
     else d.innerHTML=`<figcaption class="chart__cap">${esc(k)}<small>By step · ${withK.length} run${withK.length===1?'':'s'}</small></figcaption><div class="chart__canvas"><canvas role="img" aria-label="${esc(k)} by step for ${esc(withK.map(r=>r.name).join(', '))}"></canvas></div>`;
     wrap.appendChild(d);
-    const sets=mem?memRuns.flatMap(r=>{const i=runs.indexOf(r),e=eff(r),pre=memRuns.length>1?r.name+' · ':'';
+    const sets=mem?memRuns.flatMap(r=>{const i=runs.indexOf(r),e=eff(r),pre=memRuns.length>1?shortName(r.name)+' · ':'';
         return [{label:pre+'Peak allocated',borderColor:col(i),backgroundColor:col(i),pointRadius:0,data:e.peakSeries},
           {label:pre+'Allocated',borderColor:col(i),backgroundColor:col(i),borderDash:[4,4],pointRadius:0,data:e.allocSeries}]}).filter(ds=>ds.data.length)
-      :runs.map((r,i)=>({label:r.name,borderColor:col(i),backgroundColor:col(i),pointRadius:k==='eval_loss'?3:0,
-      data:(r.state?.log_history||[]).filter(e=>k in e).map(e=>({x:e.step,y:e[k]}))})).filter(ds=>ds.data.length);
+      :runs.map((r,i)=>({label:shortName(r.name),_name:r.name,borderColor:col(i),backgroundColor:col(i),pointRadius:k==='eval_loss'?3:0,
+      data:(r.state?.log_history||[]).filter(e=>k in e&&fin(e.step)).map(e=>({x:e.step,y:fin(e[k])?e[k]:null}))})).filter(ds=>ds.data.length);
+    /* A run with a single logged point has no line to draw, so show the point. */
+    sets.forEach(ds=>{if(ds.data.filter(p=>p.y!=null).length===1&&!ds.pointRadius)ds.pointRadius=3});
     if(k==='loss'||k==='grad_norm')runs.forEach(r=>{const hc=health(r),at=new Set(k==='loss'?hc.lossSpikes:hc.gradSpikes);if(!at.size)return;
-      sets.push({label:(runs.length>1?r.name+' · ':'')+(k==='loss'?'Loss spike':'Grad norm spike'),showLine:false,pointRadius:4,pointHoverRadius:5,
+      sets.push({label:(runs.length>1?shortName(r.name)+' · ':'')+(k==='loss'?'Loss spike':'Grad norm spike'),showLine:false,pointRadius:4,pointHoverRadius:5,
         borderColor:'var(--chart-bad)',backgroundColor:'var(--chart-bad)',pointBackgroundColor:'var(--chart-bad)',pointBorderColor:'var(--chart-bad)',
         data:r.state.log_history.filter(e=>at.has(e.step)&&fin(e[k])).map(e=>({x:e.step,y:e[k]}))})});
     /* Keep the full series so Run Replay can reveal it step by step on fixed axes. */
     const ys=[];sets.forEach(ds=>{ds._full=ds.data;ds._interp=ds.showLine!==false&&!ds.pointRadius;ds.data.forEach(p=>{if(fin(p.y))ys.push(p.y)})});
     const xMax=maxStep();
     charts[k]=new Chart(d.querySelector('canvas'),{type:'line',data:{datasets:sets},
-      options:{animation:false,parsing:false,plugins:{legend:{display:sets.length>1},tooltip:{callbacks:{title:items=>'Step '+Math.round(items[0].parsed.x),label:ctx=>`${ctx.dataset.label}: ${fmtVal(ctx.parsed.y)}${mem?' GB':''}`}}},
+      options:{animation:false,parsing:false,plugins:{legend:{display:sets.length>1},tooltip:{callbacks:{title:items=>'Step '+Math.round(items[0].parsed.x),label:ctx=>`${ctx.dataset._name||ctx.dataset.label}: ${fmtVal(ctx.parsed.y)}${mem?' GB':''}`}}},
         scales:{x:{type:'linear',min:0,max:xMax||undefined,title:{display:true,text:'step'}},y:{suggestedMin:ys.length?Math.min(...ys):undefined,suggestedMax:ys.length?Math.max(...ys):undefined,ticks:{callback:tick}}}}})});
 }
 /* Python writes NaN/Infinity as bare tokens; keep them so the health check can flag them. */
@@ -2022,11 +2028,11 @@ async function resultsCard(i){const r=runs[i];if(!r)return;const s=summary(r),c=
     x.beginPath();L.forEach((e,j)=>j?x.lineTo(px(e),py(e)):x.moveTo(px(e),py(e)));x.strokeStyle=run;x.lineWidth=3;x.lineJoin='round';x.lineCap='round';x.stroke();
     const sp=new Set(hc.lossSpikes);x.fillStyle=red;L.filter(e=>sp.has(e.step)).forEach(e=>{x.beginPath();x.arc(px(e),py(e),5,0,Math.PI*2);x.fill()});}
   /* stats row */
-  const rate=+$('#rate').value||0,n=+$('#ngpu').value||0,costTxt=s.rt?'$'+(s.rt/3600*n*rate).toFixed(2):'–';
-  const stats=[['BEST EVAL LOSS',f(s.bestEval)],[s.measured?'TOK/S · MEASURED':'TOK/S · ESTIMATED',s.tps?f(s.tps,0):'–'],['RUNTIME',hrs(s.rt)],['COST ESTIMATE',costTxt]];
+  const rate=rateV(),n=nGpu(),costTxt=s.rt?'$'+(s.rt/3600*n*rate).toFixed(2):'–';
+  const stats=[['BEST EVAL LOSS',f(s.bestEval)],[s.measured?(s.tpsUnit==='tok/s per GPU'?'TOK/S PER GPU · MEASURED':'TOK/S CLUSTER · MEASURED'):'TOK/S · ESTIMATED',s.tps?f(s.tps,0):'–'],['RUNTIME',hrs(s.rt)],['COST ESTIMATE',costTxt]];
   x.fillStyle=line;x.fillRect(P,392,W-2*P,1);
   const cw=(W-2*P)/4;stats.forEach(([k,v],j)=>{text(k,P+j*cw,436,`500 16px ${SANS}`,ink2);text(v,P+j*cw,486,`600 38px ${SANS}`,ink,cw-20)});
-  if(s.rt)text(`${n} GPUs × $${rate.toFixed(2)}/h`,P+3*cw,516,`400 16px ${MONO}`,ink2,cw-20);
+  if(s.rt)text(`${gpuTxt(n)} × $${rate.toFixed(2)}/h`,P+3*cw,516,`400 16px ${MONO}`,ink2,cw-20);
   x.fillStyle=line;x.fillRect(P,550,W-2*P,1);
   text('Halo Run Dashboard · built on White Circle Halo',P,592,`500 20px ${SANS}`,ink2,W-2*P-260);
   x.textAlign='right';text(s.steps!=null?`${s.steps} steps`:'',W-P,592,`400 18px ${MONO}`,ink2);x.textAlign='left';
@@ -2064,21 +2070,22 @@ $('#cardclose').onclick=()=>{const m=$('#cardmodal');if(m.close)m.close();else m
 $('#cardmodal').addEventListener('click',e=>{const b=e.currentTarget.getBoundingClientRect();
   if(e.target===e.currentTarget&&(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom))$('#cardclose').click()});
 async function readFiles(files){const errs=[];for(const fl of files){
-  try{const t=await fl.text();
+  try{const t=await fl.text();if(!t.trim())throw new Error('the file is empty');
     if(/\.ya?ml$/i.test(fl.name)){const cfg=loadYaml(t);if(!cfg||typeof cfg!=='object'||Array.isArray(cfg))throw new Error('expected a YAML mapping');addRun(fl.name.replace(/\.ya?ml$/i,''),null,cfg)}
     else{const j=parseJson(t);const st=j&&Array.isArray(j.log_history)?j:Array.isArray(j)?{log_history:j}:null;if(!st)throw new Error('no log_history array found');addRun(fl.name,st,null)}}
   catch(e){errs.push(`Could not read <b>${esc(fl.name)}</b>: ${esc(e.message)}`)}}
+  if(errs.length<files.length)dropHash();
   if(errs.length)showMsg(`<span class="x-msg__text">${errs.join('<br>')}</span>`,'error');}
 const dz=$('#drop');['dragover','dragenter'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('on')}));
 ['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('on')}));
-dz.addEventListener('drop',e=>readFiles(e.dataTransfer.files));$('#file').onchange=e=>{readFiles(e.target.files);e.target.value=''};
+dz.addEventListener('drop',e=>readFiles([...(e.dataTransfer?.files||[])]));$('#file').onchange=e=>{const fs=[...e.target.files];e.target.value='';readFiles(fs)};
 $('#browse').onclick=()=>$('#file').click();
 function loadDemo(){SAMPLES.forEach(s=>addRun(s.name,s.state,loadYaml(s.yaml)))}
-$('#demo').onclick=()=>{hideMsg();loadDemo()};
+$('#demo').onclick=()=>{hideMsg();dropHash();loadDemo()};
 $('#clear').onclick=()=>{runs=[];hideMsg();history.replaceState(null,'',location.pathname+location.search);render()};
 $('#share').onclick=async()=>{
   if(!runs.length){showMsg('<span class="x-msg__text">Load at least one run before sharing.</span>','error');return}
-  const slim=runs.map(r=>({n:r.name,c:r.cfg,h:(r.state?.log_history||[]).filter((e,i,a)=>a.length<400||i%Math.ceil(a.length/400)===0||!('loss' in e)),g:r.state?.global_step}));
+  const slim=runs.map(r=>({n:r.name,c:r.cfg,...(r.state?{}:{x:1}),h:(r.state?.log_history||[]).filter((e,i,a)=>a.length<400||i%Math.ceil(a.length/400)===0||!('loss' in e)),g:r.state?.global_step}));
   const url=location.origin+location.pathname+location.search+'#'+btoa(unescape(encodeURIComponent(JSON.stringify(slim))));
   try{history.replaceState(null,'',url)}catch(e){}
   const kb=Math.round(url.length/1024);let copied=false;
@@ -2090,7 +2097,7 @@ $('#rate').oninput=cost;$('#ngpu').oninput=cost;
 /* ---------- Run Replay ---------- */
 const RED='var(--fill-system-red)';
 function maxStep(){let m=0;runs.forEach(r=>(r.state?.log_history||[]).forEach(e=>{if(fin(e.step)&&e.step>m)m=e.step}));return m}
-const fmtLR=v=>fin(v)?(Math.abs(v)<1e-2?v.toExponential(2):String(+v.toFixed(4))):'–';
+const fmtLR=v=>fin(v)?(v===0?'0':Math.abs(v)<1e-2?v.toExponential(2):String(+v.toFixed(4))):'–';
 const fmtN=(v,d=3)=>v==null?'–':!fin(v)?'NaN':(+v).toFixed(d);
 function warmEnd(r){const lr=(r.state?.log_history||[]).filter(e=>fin(e.learning_rate));if(lr.length<3)return null;
   const pk=lr.reduce((a,b)=>b.learning_rate>a.learning_rate?b:a);return (pk===lr[0]||pk===lr.at(-1))?null:pk}
@@ -2211,7 +2218,7 @@ function doctorAll(){const html=runs.map((r,i)=>{const d=doctor(r);if(!d)return 
       try{const rg=document.createRange();rg.selectNodeContents(code);const sl=getSelection();sl.removeAllRanges();sl.addRange(rg)}catch(e){}}})}
 $('#gpumem').oninput=()=>{doctorAll()};
 /* ---------- Run Arena: learning per dollar ---------- */
-function runCost(r){const s=summary(r),rate=+$('#rate').value||0,n=+$('#ngpu').value||0;return s.rt?s.rt/3600*n*rate:null}
+function runCost(r){const s=summary(r),rate=rateV(),n=nGpu();return s.rt?s.rt/3600*n*rate:null}
 function arena(){const box=$('#arenaout');
   const rows=runs.filter(r=>r.state).map(r=>{const i=runs.indexOf(r),s=summary(r),L=(r.state.log_history||[]).filter(e=>fin(e.loss));
     const drop=L.length>1&&L[0].loss?(1-L.at(-1).loss/L[0].loss)*100:null,cost=runCost(r);
@@ -2226,7 +2233,7 @@ function arena(){const box=$('#arenaout');
     return `<tr${x===top?' class="is-highlight"':''}><th scope="row">${x===top?'<span class="x-trophy" aria-hidden="true">🏆</span>':`${j+1}. `}<span class="x-swatch" style="--c:${col(x.i)};display:inline-block;width:8px;height:8px;margin-right:6px" aria-hidden="true"></span>${esc(x.r.name)}${x===top?'<small>Most efficient run</small>':''}</th>${v.map((c,k)=>`<td data-label="${H[k]}"${k===0?' class="num"':''}>${c}</td>`).join('')}</tr>`}).join('')}</tbody></table></div>`}
 /* ---------- Halo Savings ---------- */
 const VS={trl:{x:3.82,name:'TRL'},mb:{x:3.57,name:'Megatron Bridge'}};let vs='trl';
-function saving(r,key){const s=summary(r);if(!s.rt)return null;const v=VS[key],rate=+$('#rate').value||0,n=+$('#ngpu').value||0;
+function saving(r,key){const s=summary(r);if(!s.rt)return null;const v=VS[key],rate=rateV(),n=nGpu();
   const hHalo=s.rt/3600,hBase=hHalo*v.x;return {hHalo,hBase,hSaved:hBase-hHalo,cost:hHalo*n*rate,costBase:hBase*n*rate,saved:(hBase-hHalo)*n*rate}}
 function savings(){const box=$('#saveout'),tot=$('#savetotal'),v=VS[vs];
   const list=runs.map((r,i)=>({r,i,sv:saving(r,vs)})).filter(x=>x.sv);
@@ -2253,7 +2260,9 @@ document.querySelectorAll('[data-vs]').forEach(b=>b.onclick=()=>{vs=b.dataset.vs
     scrollTo({top:Math.max(0,y),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}));
   bar.addEventListener('scroll',fade,{passive:true});addEventListener('resize',fade);fade();
   addEventListener('scroll',()=>{if(!q){q=1;requestAnimationFrame(upd)}},{passive:true});upd()})();
-if(location.hash.length>1){try{JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(1))))).forEach(r=>addRun(r.n,{global_step:r.g,log_history:r.h||[]},r.c))}
+const HASH=location.hash.slice(1),isAnchor=/^[\w-]+$/.test(HASH)&&!!document.getElementById(HASH);
+if(HASH&&!isAnchor){try{const arr=JSON.parse(decodeURIComponent(escape(atob(HASH.replace(/-/g,'+').replace(/_/g,'/')))));if(!Array.isArray(arr))throw new Error('bad link');
+  arr.forEach(r=>addRun(String(r.n??'run'),r.x||(!(r.h&&r.h.length)&&r.g==null)?null:{global_step:r.g,log_history:Array.isArray(r.h)?r.h:[]},r.c&&typeof r.c==='object'?r.c:null))}
   catch(e){showMsg('<span class="x-msg__text">This share link could not be read. It may be cut off; ask for the full link, or load the demo runs.</span>','error')}}
 else if(!runs.length)loadDemo();
 render();
