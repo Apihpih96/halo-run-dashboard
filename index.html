@@ -895,7 +895,9 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
       .x-marks i { position: absolute; top: 0; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--c); }
       .x-player__hint { font: var(--type-caption); color: var(--text-secondary); }
 
-      .x-readout { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr); gap: 16px 32px; align-items: center; padding: 22px 24px; border-radius: var(--r-l); background: var(--fill-tertiary); }
+      .x-readout { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr); gap: 16px 32px; align-items: start; padding: 22px 24px; border-radius: var(--r-l); background: var(--fill-tertiary); }
+      /* The step counter sits at the top of the run list and stays in view while a long list scrolls past. */
+      @media (min-width: 600px) { .x-readout > div:first-child { position: sticky; top: calc(var(--x-tabs-h, 56px) + 16px); } }
       .x-readout__label { font: var(--type-tag); color: var(--text-secondary); }
       .x-readout__step { font: var(--type-display); font-variant-numeric: tabular-nums; line-height: 1.05; }
       .x-readout__of { font: var(--type-small); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
@@ -1816,35 +1818,131 @@ function showMsg(html,kind){const m=$('#msg');m.className='x-msg'+(kind?' is-'+k
 /* A share link in the address bar goes stale once the runs change, so drop it. */
 function dropHash(){if(location.hash.length>1&&!document.getElementById(location.hash.slice(1)))try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}
 function hideMsg(){const m=$('#msg');m.hidden=true;m.innerHTML='';}
-/* A small YAML reader for Halo configs (maps, lists, scalars), so the page needs no external library. */
-function parseYaml(text){
-  const strip=l=>{let q=null;for(let k=0;k<l.length;k++){const ch=l[k];if(q){if(ch===q)q=null}else if((ch==='"'||ch==="'")&&(k===0||/[\s:\-\[,]/.test(l[k-1])))q=ch;else if(ch==='#'&&(k===0||/\s/.test(l[k-1])))return l.slice(0,k)}return l};
-  const L=[];text.split(/\r?\n/).forEach(raw=>{const l=strip(raw).replace(/\s+$/,'');if(!l.trim()||/^(---|\.\.\.)$/.test(l.trim()))return;L.push({ind:l.match(/^ */)[0].length,txt:l.trim()})});
-  let i=0;const isItem=t=>t==='-'||t.startsWith('- ');
-  const scalar=v=>{v=v.trim();if(/^".*"$/.test(v))return v.slice(1,-1).replace(/\\"/g,'"');if(/^'.*'$/.test(v))return v.slice(1,-1).replace(/''/g,"'");
-    if(/^(true|yes|on)$/i.test(v))return true;if(/^(false|no|off)$/i.test(v))return false;if(/^(null|~)$/i.test(v))return null;
-    if(/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(v))return Number(v);
-    if(/^\[.*\]$/.test(v)){const inner=v.slice(1,-1).trim();return inner?inner.split(',').map(scalar):[]}
-    if(/^\{\s*\}$/.test(v))return {};return v;};
-  const keyRe=/^("[^"]*"|'[^']*'|[^:]+?)\s*:(?:\s+(.*))?$/;
-  function block(ind){return isItem(L[i].txt)?list(ind):map(ind)}
-  function child(ind){if(i<L.length&&(L[i].ind>ind||(L[i].ind===ind&&isItem(L[i].txt))))return block(L[i].ind);return null}
-  function list(ind){const out=[];while(i<L.length&&L[i].ind===ind&&isItem(L[i].txt)){const rest=L[i].txt.slice(1).trim();i++;
-    if(!rest){out.push(i<L.length&&L[i].ind>ind?block(L[i].ind):null)}
-    else if(keyRe.test(rest)&&!/^["'\[{]/.test(rest)){L.splice(i,0,{ind:ind+2,txt:rest});out.push(map(ind+2))}
-    else out.push(scalar(rest))}return out}
-  function map(ind){const out={};while(i<L.length&&L[i].ind===ind&&!isItem(L[i].txt)){const m=L[i].txt.match(keyRe);
-    if(!m)throw new Error('cannot parse line "'+L[i].txt+'"');const k=m[1].replace(/^["']|["']$/g,'');i++;
-    out[k]=(m[2]==null||m[2]==='')?child(ind):scalar(m[2])}return out}
-  if(!L.length)return {};const res=block(L[0].ind);
-  if(i<L.length)throw new Error('unexpected indentation near "'+L[i].txt+'"');return res;}
+/* A small YAML reader for Halo configs, so the page needs no external library.
+   Handles block maps and lists, flow [..] and {..}, quoted and multi-line scalars, | and > block text,
+   anchors, aliases and << merge keys, comments, CRLF and a byte-order mark. Only the first document is read. */
+function parseYaml(src){
+  const R=String(src).replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n');
+  /* Only the first document: skip a leading --- and stop at the next --- or ... */
+  let end=R.length,seen=false;
+  for(let k=0;k<R.length;k++){const l=R[k];
+    if(/^(---|\.\.\.)(\s|$)/.test(l)){if(seen){end=k;break}R[k]=l.startsWith('---')?l.slice(3).replace(/^\s*#.*$/,''):'';if(R[k].trim())seen=true;continue}
+    if(l.trim()&&!/^\s*#/.test(l))seen=true}
+  const raw=R.slice(0,end);
+  /* A quote opens a quoted scalar only where a value starts: at the start, or after : , [ { - ? and spaces. */
+  const qStart=(x,j)=>{let k=j-1;while(k>=0&&/\s/.test(x[k]))k--;return k<0||/[:,\[\{\-?]/.test(x[k])};
+  const strip=l=>{let q=null,dep=0;for(let k=0;k<l.length;k++){const ch=l[k];
+    if(q){if(q==='"'&&ch==='\\'){k++;continue}if(ch===q){if(q==="'"&&l[k+1]==="'"){k++;continue}q=null}continue}
+    if((ch==='"'||ch==="'")&&qStart(l,k))q=ch;
+    else if(ch==='#'&&(k===0||/\s/.test(l[k-1])))return l.slice(0,k)}return l};
+  const info=[];const line=k=>{if(info[k])return info[k];const r=raw[k],s=strip(r).replace(/\s+$/,''),ind=r.match(/^[ \t]*/)[0];
+    const o={blank:!s.trim(),ind:ind.length,txt:s.trim()};
+    if(!o.blank&&ind.includes('\t'))throw new Error(`line ${k+1}: tabs are not allowed for indentation in YAML`);
+    o.ind=s.match(/^ */)[0].length;return info[k]=o};
+  let i=0;const A=Object.create(null);
+  const next=()=>{while(i<raw.length&&line(i).blank)i++;return i<raw.length?line(i):null};
+  const isItem=t=>t==='-'||/^-[ \t]/.test(t);
+  const set=(o,k,v)=>{if(k==='__proto__')Object.defineProperty(o,k,{value:v,enumerable:true,writable:true,configurable:true});else o[k]=v};
+  const err=m=>{throw new Error(m+(i<raw.length?` near line ${i+1}: "${line(i).txt.slice(0,60)}"`:''))};
+  /* Plain scalars resolve the way Python's YAML loader does for config values. */
+  const plainVal=v=>{if(/^(true|yes|on)$/i.test(v))return true;if(/^(false|no|off)$/i.test(v))return false;if(/^(null|~)$/i.test(v)||v==='')return null;
+    if(/^[-+]?(0|[1-9][\d_]*)$/.test(v))return Number(v.replace(/_/g,''));
+    if(/^0x[\da-f_]+$/i.test(v))return parseInt(v.replace(/_/g,''),16);
+    if(/^[-+]?(\d[\d_]*\.[\d_]*|\.\d[\d_]*|\d[\d_]*)([eE][-+]?\d+)?$/.test(v)&&/\d/.test(v)){const n=Number(v.replace(/_/g,''));if(Number.isFinite(n))return n}
+    return v};
+  const unq=s=>{if(s[0]==="'")return s.slice(1,-1).replace(/''/g,"'");
+    return s.slice(1,-1).replace(/\\(U[\da-fA-F]{8}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)/g,(m,c)=>c.length>1?String.fromCodePoint(parseInt(c.slice(1),16)):({n:'\n',t:'\t',r:'\r','0':'\0',b:'\b',f:'\f',e:'\x1b',' ':' ','/':'/','\\':'\\','"':'"',N:'\x85',_:'\xa0'}[c]??c))};
+  /* A quoted scalar over several lines: a line break becomes a space, a blank line a newline, and "\" at a line end joins the lines. */
+  const quoted=s=>{const q=s[0],t=s.slice(1,-1);let o='';for(let k=0;k<t.length;k++){const c=t[k];
+      if(q==='"'&&c==='\\'){if(t[k+1]==='\n'){k++;while(/[ \t]/.test(t[k+1]||''))k++;continue}o+=c+(t[k+1]??'');k++;continue}
+      if(/[ \t\n]/.test(c)){let j=k,nl=0;while(j<t.length&&/[ \t\n]/.test(t[j])){if(t[j]==='\n')nl++;j++}o+=nl===0?t.slice(k,j):nl===1?' ':'\n'.repeat(nl-1);k=j-1;continue}
+      o+=c}
+    return unq(q+o+q)};
+  /* Drops # comments from flow text that spans lines, keeping quote state across the line breaks. */
+  const cut=x=>{let o='',q=null;for(let j=0;j<x.length;j++){const c=x[j];if(q){o+=c;if(q==='"'&&c==='\\'){o+=x[++j]??'';continue}if(c===q){if(q==="'"&&x[j+1]==="'"){o+=x[++j];continue}q=null}continue}
+    if((c==='"'||c==="'")&&qStart(x,j))q=c;else if(c==='#'&&(j===0||/\s/.test(x[j-1]))){while(j<x.length&&x[j]!=='\n')j++;o+='\n';continue}o+=c}return o};
+  const foldPlain=t=>t.trim().replace(/[ \t]*\n[ \t\n]*/g,m=>{const n=(m.match(/\n/g)||[]).length;return n===1?' ':'\n'.repeat(n-1)});
+  const tagged=(tag,v)=>tag==='str'?(v==null?'':String(v)):tag==='int'||tag==='float'?(typeof v==='string'&&v.trim()!==''&&isFinite(+v)?+v:v):tag==='bool'?(typeof v==='string'?/^(true|yes|on)$/i.test(v):!!v):tag==='null'?null:v;
+  /* Where a quoted scalar starting at s[0] closes, or -1. */
+  const qEnd=(s,a=0)=>{const q=s[a];for(let k=a+1;k<s.length;k++){if(q==='"'&&s[k]==='\\'){k++;continue}if(s[k]===q){if(q==="'"&&s[k+1]==="'"){k++;continue}return k}}return -1};
+  /* Index of the ':' that ends a mapping key, or -1. */
+  const keyEnd=t=>{if(/^[\[\{]/.test(t))return -1;let k=0;if(t[0]==='"'||t[0]==="'"){k=qEnd(t);if(k<0)return -1;k++;const m=t.slice(k).match(/^\s*:(\s|$)/);return m?k+m[0].indexOf(':'):-1}
+    for(;k<t.length;k++)if(t[k]===':'&&(k+1===t.length||/\s/.test(t[k+1])))return k;return -1};
+  const keyName=s=>{s=s.trim();return s[0]==='"'||s[0]==="'"?unq(s):s};
+  /* Flow collections: [a, b] and {k: v}, possibly spanning lines. */
+  function flow(s){let p=0;const ws=()=>{while(p<s.length&&/\s/.test(s[p]))p++};
+    function val(){ws();const ch=s[p];
+      if(ch==='['){p++;const out=[];ws();if(s[p]===']'){p++;return out}
+        for(;;){ws();if(s[p]===']'){p++;return out}const v=entry(true);out.push(v);ws();if(s[p]===','){p++;continue}if(s[p]===']'){p++;return out}err('bad flow list')}}
+      if(ch==='{'){p++;const out={};for(;;){ws();if(s[p]==='}'){p++;return out}const k=scal(true);ws();let v=null;if(s[p]===':'){p++;v=val()}set(out,String(k??''),v);ws();if(s[p]===','){p++;continue}if(s[p]==='}'){p++;return out}err('bad flow map')}}
+      if(ch==='!'&&s[p+1]==='!')return scal(false);
+      if(ch==='*'){const m=s.slice(p).match(/^\*([^\s,\]\}]+)/);p+=m[0].length;if(!(m[1] in A))err('unknown alias *'+m[1]);return A[m[1]]}
+      if(ch==='&'){const m=s.slice(p).match(/^&(\S+?)(?=[\s,\]\}]|$)/);p+=m[0].length;const v=val();A[m[1]]=v;return v}
+      return scal(false)}
+    function entry(){const st=p;const v=val();ws();if(s[p]===':'&&typeof v!=='object'){p++;const o={};set(o,String(v??''),val());return o}return v}
+    function scal(isKey){ws();const tg=s.slice(p).match(/^!!(\w+)\s+/);if(tg){p+=tg[0].length;if(tg[1]!=='str')return tagged(tg[1],scal(isKey));const q=s[p]==='"'||s[p]==="'";const v=scal(true);return q?v:String(v)}
+      if(s[p]==='"'||s[p]==="'"){const e=qEnd(s,p);if(e<0)err('unclosed quote');const v=quoted(s.slice(p,e+1));p=e+1;return v}
+      const st=p;while(p<s.length&&!/[,\]\}]/.test(s[p])&&!(s[p]===':'&&(p+1===s.length||/[\s,\]\}]/.test(s[p+1]))))p++;
+      const t=foldPlain(s.slice(st,p));return isKey?t:plainVal(t)}
+    const v=val();ws();if(p<s.length)err('unexpected text after a flow collection');return v}
+  /* A value after "key:" or "- ". own = indent of the key or dash; seqOk lets an unindented "- " list belong to a key. */
+  function value(v,own,seqOk){let anchor=null,tag=null;const m=v.match(/^&(\S+)(?:\s+|$)(.*)$/);if(m){anchor=m[1];v=m[2]}
+    const tm=v.match(/^!!(\w+)(?:\s+|$)(.*)$/);if(tm){tag=tm[1];v=tm[2];if(tag==='str'&&v&&!/^["'|>\[{*]/.test(v)){i++;if(anchor)A[anchor]=v;return v}}
+    let out;
+    if(v===''){i++;const n=next();out=n&&(n.ind>own||(seqOk&&n.ind===own&&isItem(n.txt)))?block(n.ind):null}
+    else if(v[0]==='*'){const name=v.slice(1).trim();if(!(name in A))err('unknown alias *'+name);out=A[name];i++}
+    else if(/^[|>][-+0-9]*$/.test(v))out=blockText(v,own);
+    else if(v[0]==='['||v[0]==='{'){let s=v,k=i+1;const bal=x=>{x=cut(x);let d=0;for(let j=0;j<x.length;j++){const c=x[j];if((c==='"'||c==="'")&&qStart(x,j)){const e=qEnd(x,j);if(e<0)return 1;j=e;continue}if(c==='['||c==='{')d++;else if(c===']'||c==='}')d--}return d};
+      while(bal(s)>0&&k<raw.length){s+='\n'+raw[k];k++}i=k;out=flow(cut(s))}
+    else if(v[0]==='"'||v[0]==="'"){let s=v,k=i+1;while(qEnd(s)<0&&k<raw.length){s+='\n'+raw[k];k++}
+      const e=qEnd(s);if(e<0)err('unclosed quote');if(strip(s.slice(e+1)).trim())err('unexpected text after a quoted value');i=k;out=quoted(s.slice(0,e+1))}
+    else{let s=v,k=i+1,gap='';for(;k<raw.length;k++){const l=line(k);if(l.blank){gap+='\n';continue}if(l.ind<=own||isItem(l.txt)&&l.ind===own)break;
+        if(keyEnd(l.txt)>=0||isItem(l.txt))break;s+=(gap||' ')+l.txt;gap=''}i=k;out=s===v?plainVal(v):s}
+    if(tag)out=tagged(tag,out);if(anchor)A[anchor]=out;return out}
+  /* | and > blocks keep their text; - and + set how trailing newlines are kept. */
+  function blockText(h,own){i++;const keep=h.includes('+'),chomp=h.includes('-'),fold=h[0]==='>',dig=h.match(/\d/);let ind=dig?own+(+dig[0]):null;const L=[];
+    for(;i<raw.length;i++){const r=raw[i];if(!r.trim()){L.push('');continue}const n=r.match(/^ */)[0].length;if(ind==null)ind=n;if(n<ind||n<=own)break;L.push(r.slice(ind))}
+    let trail=0;while(L.length&&L.at(-1)===''){L.pop();trail++}
+    if(!L.length)return '';
+    let body=L[0];for(let k=1;k<L.length;k++){const l=L[k],p=L[k-1];body+=!fold?'\n'+l:l===''?'\n':p===''?l:(/^\s/.test(l)||/^\s/.test(p))?'\n'+l:' '+l}
+    return chomp?body:keep?body+'\n'.repeat(1+trail):body+'\n'}
+  function block(ind){return isItem(next().txt)?seq(ind):map(ind)}
+  function seq(ind){const out=[];let n;while((n=next())&&n.ind===ind&&isItem(n.txt)){const rest=n.txt.slice(1).replace(/^[ \t]+/,'');
+      if(rest&&(isItem(rest)||keyEnd(rest)>=0)&&!/^[&*]/.test(rest)){const col=ind+(n.txt.length-rest.length);info[i]={blank:false,ind:col,txt:rest};out.push(block(col))}
+      else out.push(value(rest,ind,false))}
+    return out}
+  function map(ind){const out={},merges=[];let n;while((n=next())&&n.ind===ind&&!isItem(n.txt)){const t=n.txt,k=keyEnd(t);
+      if(k<0)err(t.startsWith('?')?'complex keys are not supported':'expected "key: value"');
+      const key=keyName(t.slice(0,k)),v=t.slice(k+1).trim();
+      if(key==='<<'&&!/^["']/.test(t)){const m=value(v,ind,true);(Array.isArray(m)?m:[m]).forEach(x=>{if(x&&typeof x==='object'&&!Array.isArray(x))merges.push(x);else err('<< needs a mapping')});continue}
+      set(out,key,value(v,ind,true))}
+    if(!merges.length)return out;const res={};[...merges].reverse().forEach(x=>Object.keys(x).forEach(k=>set(res,k,x[k])));Object.keys(out).forEach(k=>set(res,k,out[k]));return res}
+  const first=next();if(!first)return {};
+  const res=(first.txt[0]==='['||first.txt[0]==='{')&&keyEnd(first.txt)<0?value(first.txt,-1,false):keyEnd(first.txt)<0&&!isItem(first.txt)?value(first.txt,-1,false):block(first.ind);
+  if(next())err('unexpected indentation');return res}
 const loadYaml=t=>window.jsyaml?window.jsyaml.load(t):parseYaml(t);
+/* Cleans a trainer_state before use, so hand-edited or odd exports cannot break the page:
+   keeps object rows only; turns numeric strings ("2.1", "NaN") into numbers and drops other non-number values
+   (null stays, since share links and some exporters write NaN as null); a row without a usable step takes the step
+   of the row before it (or its position when no row has one); rows are sorted by step when they are out of order. */
+function normState(st){
+  const num=v=>{if(typeof v==='number'||v===null)return v;if(typeof v!=='string')return undefined;const t=v.trim();
+    if(/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t))return Number(t);if(/^[-+]?nan$/i.test(t))return NaN;if(/^[-+]?inf(inity)?$/i.test(t))return t[0]==='-'?-Infinity:Infinity;return undefined};
+  const okStep=v=>fin(v)&&v>=0;
+  const rows=(Array.isArray(st?.log_history)?st.log_history:[]).filter(e=>e&&typeof e==='object'&&!Array.isArray(e)).map(e=>{const o={};
+    for(const k of Object.keys(e)){if(k==='__proto__')continue;const v=num(e[k]);if(v!==undefined)o[k]=v}if(!okStep(o.step))delete o.step;return o});
+  if(!rows.some(e=>'step' in e))rows.forEach((e,j)=>{e.step=j+1});
+  else{let prev=rows.find(e=>'step' in e).step;rows.forEach(e=>{if('step' in e)prev=e.step;else e.step=prev})}
+  if(rows.some((e,j)=>j&&e.step<rows[j-1].step))rows.sort((a,b)=>a.step-b.step);
+  const out={...st,log_history:rows},g=num(st?.global_step);if(okStep(g))out.global_step=g;else delete out.global_step;return out}
 function addRun(name,state,cfg){
-  name=name.replace(/\.trainer_state\.json$|\.json$/,'');
+  name=name.replace(/\.trainer_state\.json$|\.json$/,'');if(state)state=normState(state);
   let r=runs.find(x=>x.name===name);
   if(!r){r={name,state:null,cfg:null};runs.push(r)}
-  if(state)r.state=state; if(cfg)r.cfg=cfg; render();
+  if(state)r.state=state; if(cfg)r.cfg=cfg; if(!batching)render();
 }
+/* While several files (or a share link's runs) are being added, render once at the end instead of once per run. */
+var batching=0;
 function method(r){const c=r.cfg||{},h=(r.state?.log_history)||[];
   if(c.loss_type||h.some(e=>'rewards/margins' in e))return 'Preference (DPO-style)';
   if(h.some(e=>'reward' in e||'completions/mean_length' in e))return 'GRPO / RL';
@@ -1853,7 +1951,7 @@ const summary=memo(function(r){const h=r.state?.log_history||[];const fe=[...h].
   const losses=h.filter(e=>fin(e.loss));const ev=h.filter(e=>fin(e.eval_loss));
   const toks=maxOf(h.map(e=>fin(e.num_input_tokens_seen)?e.num_input_tokens_seen:fin(e.num_tokens)?e.num_tokens:0),0);
   const lastStep=maxOf(h.filter(e=>fin(e.step)).map(e=>e.step),0)||null;
-  const rt=fe.train_runtime,est=(rt&&toks)?toks/rt:null,ef=eff(r);
+  const rt=fin(fe.train_runtime)&&fe.train_runtime>0?fe.train_runtime:null,est=(rt&&toks)?toks/rt:null,ef=eff(r);
   const rw=h.filter(e=>fin(e.reward));
   return {steps:fin(r.state?.global_step)?r.state.global_step:lastStep,first:losses[0]?.loss,last:losses.at(-1)?.loss,
   bestEval:ev.length?minOf(ev.map(e=>e.eval_loss)):null,rt,toks,tpsEst:est,rwFirst:rw[0]?.reward,rwLast:rw.at(-1)?.reward,
@@ -1868,7 +1966,7 @@ const EK={tps:['step_tokens_per_second','avg_tokens_per_second'],avgTps:['avg_to
   alloc:['allocated_gb'],res:['reserved_gb'],peak:['peak_allocated_gb','training_peak_allocated_gb']};
 const EFF_RE=/tokens_per_second|step_time_seconds|data_wait_seconds|^(allocated|reserved|peak_allocated|training_peak_allocated)_gb$|mfu_percent|tflops_per_sec/;
 const eff=memo(function(r){const all=r.state?.log_history||[],h=all.filter(e=>!(typeof e.step==='number'&&e.step<=2));
-  const pick=(e,ks)=>{for(const k of ks)if(typeof e[k]==='number'&&isFinite(e[k]))return e[k];return null};
+  const pick=(e,ks)=>{for(const k of ks)if(typeof e[k]==='number'&&isFinite(e[k])&&e[k]>=0)return e[k];return null};
   const ser=ks=>h.map(e=>({x:e.step,y:pick(e,ks)})).filter(p=>p.y!=null);
   const avg=a=>a.length?a.reduce((s,p)=>s+p.y,0)/a.length:null;
   const lastOr=(ka,ks)=>{const a=ser(ka);return a.length?a.at(-1).y:avg(ser(ks))};
@@ -1887,9 +1985,11 @@ const srcBadge=s=>s.measured?`<span class="x-badge x-src" style="--d:var(--fill-
   :`<span class="x-badge x-src" style="--d:var(--text-secondary)" title="Estimated from tokens seen: num_input_tokens_seen ÷ train_runtime">Estimated</span>`;
 const prefLike=r=>/Preference/.test(method(r))||/dpo|smpo|reward|distill/i.test(r.name+' '+((r.cfg||{}).loss_type||''));
 const gb=v=>v==null?'–':(+v).toFixed(1)+' GB';
-const f=(v,d=3)=>v==null||!isFinite(v)?'–':(Math.abs(v)>=1e6?(v/1e6).toFixed(1)+'M':Math.abs(v)>=1e3?(v/1e3).toFixed(1)+'k':(+v).toFixed(d));
-const hrs=s=>s==null?'–':s<60?(+s).toFixed(1)+' s':s<360?(s/60).toFixed(1)+' min':(s/3600).toFixed(2)+' h';
+const f=(v,d=3)=>v==null||!isFinite(v)?'–':(Math.abs(v)>=1e9?(+v).toExponential(2):Math.abs(v)>=1e6?(v/1e6).toFixed(1)+'M':Math.abs(v)>=1e3?(v/1e3).toFixed(1)+'k':(+v).toFixed(d));
+const hrs=s=>!fin(s)?'–':s<60?(+s).toFixed(1)+' s':s<360?(s/60).toFixed(1)+' min':(s/3600).toFixed(2)+' h';
 const fin=v=>typeof v==='number'&&Number.isFinite(v);
+/* Whole numbers with thousands separators; absurdly large values switch to exponent form so they cannot stretch the layout. */
+const big=v=>!fin(v)?'–':Math.abs(v)>=1e9?v.toExponential(2):Math.round(v).toLocaleString();
 const med=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
 /* Health checks computed from log_history. */
 const health=memo(function(r){const h=r.state?.log_history||[];const out={lossSpikes:[],nan:[],gradSpikes:[],overfit:null};
@@ -1932,7 +2032,9 @@ function render(){
     ${!r.state?'<p><span class="chip chip--solid">Config only</span> <span class="fineprint">Add its trainer_state.json</span></p>':''}${!r.cfg?'<p class="fineprint">Drop the matching .yaml to see the config.</p>':''}
     ${r.state&&(s.first!=null||fin(s.rwFirst))?`<div class="x-run__foot"><button class="btn x-press" type="button" data-card="${i}">Results card</button></div>`:''}`;
     box.appendChild(d)});
-  box.querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{runs.splice(+b.dataset.i,1);dropHash();render()});
+  box.querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{const k=+b.dataset.i;runs.splice(k,1);dropHash();render();
+    /* The run's card is rebuilt, so keep keyboard focus nearby: the next run's Remove, else the previous one, else Browse. */
+    const nb=$('#runs').querySelectorAll('button[data-i]');(nb[Math.min(k,nb.length-1)]||$('#browse'))?.focus()});
   box.querySelectorAll('button[data-card]').forEach(b=>b.onclick=()=>resultsCard(+b.dataset.card));
   $('#empty').hidden=runs.length>0;
   $('#costbox').hidden=!runs.some(r=>summary(r).rt);cost();diff();drawCharts();doctorAll();replayInit();
@@ -1961,7 +2063,7 @@ function cost(){const rate=rateV(),n=nGpu();
     return `<div><span class="x-costs__name"><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</span><span class="x-costs__fig">$${(h*n*rate).toFixed(2)}</span><span class="x-costs__calc">${hrs(s.rt)} × ${gpuTxt(n)} × $${rate.toFixed(2)}</span></div>`}).join('');
   arena();savings();}
 function tick(v,i,ticks){const a=Math.abs(v);if(a&&a<1e-3)return v.toExponential(1);if(a>=1e6)return +(v/1e6).toFixed(2)+'M';return Chart.Ticks.formatters.numeric.call(this,v,i,ticks);}
-const fmtVal=v=>{const a=Math.abs(v);return a&&a<1e-3?v.toExponential(3):a>=1e4?Math.round(v).toLocaleString():+v.toFixed(4)};
+const fmtVal=v=>{const a=Math.abs(v);return a&&a<1e-3?v.toExponential(3):a>=1e9?v.toExponential(3):a>=1e4?Math.round(v).toLocaleString():+v.toFixed(4)};
 const shortName=n=>n.length>28?n.slice(0,26)+'…':n;
 /* Long runs (thousands of points) are thinned to about 1,500 points per line for drawing: each bucket keeps its first, lowest and highest point, so spikes stay visible. */
 function thin(a,max=1500){if(a.length<=max)return a;const per=Math.ceil(a.length/(max/3)),out=[];
@@ -2064,7 +2166,7 @@ async function resultsCard(i){const r=runs[i];if(!r)return;const s=summary(r),c=
   $('#cardimgbox').innerHTML=`<img src="${url}" width="1200" height="630" alt="${esc(`Results card for ${r.name}: ${key} ${f(a0)} to ${f(a1)}, best eval loss ${f(s.bestEval)}, cost ${costTxt}${dr?`, Doctor grade ${dr.grade}`:''}${sv?`, Halo saved about $${sv.saved.toFixed(2)} vs TRL`:''}`)}">`;
   cardPng={url,name:(r.name.replace(/[\\/:*?"<>|\u0000-\u001f\s]+/g,'-').replace(/^[-.]+|-+$/g,'')||'run')+'-results.png'};cardMsg('');
   $('#cardmodal-title').textContent='Results card · '+r.name;
-  const m=$('#cardmodal');if(m.showModal)m.showModal();else m.setAttribute('open','');}
+  const m=$('#cardmodal');if(m.open)return;if(m.showModal)m.showModal();else m.setAttribute('open','');}
 let cardPng=null;
 function cardMsg(t){const m=$('#cardmsg');if(!m)return;m.textContent=t;m.hidden=!t}
 const SAVE_HINT='If no file appeared, long-press the image above and choose Save / Download image (desktop: right-click → Save image as).';
@@ -2093,18 +2195,18 @@ $('#carddl').onclick=()=>{
 $('#cardclose').onclick=()=>{const m=$('#cardmodal');if(m.close)m.close();else m.removeAttribute('open')};
 $('#cardmodal').addEventListener('click',e=>{const b=e.currentTarget.getBoundingClientRect();
   if(e.target===e.currentTarget&&(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom))$('#cardclose').click()});
-async function readFiles(files){const errs=[];for(const fl of files){
-  try{const t=await fl.text();if(!t.trim())throw new Error('the file is empty');
+async function readFiles(files){const errs=[];batching++;try{for(const fl of files){
+  try{const t=(await fl.text()).replace(/^\uFEFF/,'');if(!t.trim())throw new Error('the file is empty');
     if(/\.ya?ml$/i.test(fl.name)){const cfg=loadYaml(t);if(!cfg||typeof cfg!=='object'||Array.isArray(cfg))throw new Error('expected a YAML mapping');addRun(fl.name.replace(/\.ya?ml$/i,''),null,cfg)}
     else{const j=parseJson(t);const st=j&&Array.isArray(j.log_history)?j:Array.isArray(j)?{log_history:j}:null;if(!st)throw new Error('no log_history array found');addRun(fl.name,st,null)}}
-  catch(e){errs.push(`Could not read <b>${esc(fl.name)}</b>: ${esc(e.message)}`)}}
+  catch(e){errs.push(`Could not read <b>${esc(fl.name)}</b>: ${esc(e.message)}`)}}}finally{batching--;render()}
   if(errs.length<files.length)dropHash();
   if(errs.length)showMsg(`<span class="x-msg__text">${errs.join('<br>')}</span>`,'error');}
 const dz=$('#drop');['dragover','dragenter'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('on')}));
 ['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('on')}));
 dz.addEventListener('drop',e=>readFiles([...(e.dataTransfer?.files||[])]));$('#file').onchange=e=>{const fs=[...e.target.files];e.target.value='';readFiles(fs)};
 $('#browse').onclick=()=>$('#file').click();
-function loadDemo(){SAMPLES.forEach(s=>addRun(s.name,s.state,loadYaml(s.yaml)))}
+function loadDemo(){batching++;try{SAMPLES.forEach(s=>addRun(s.name,s.state,loadYaml(s.yaml)))}finally{batching--}render()}
 $('#demo').onclick=()=>{hideMsg();dropHash();loadDemo()};
 $('#clear').onclick=()=>{runs=[];hideMsg();history.replaceState(null,'',location.pathname+location.search);render()};
 $('#share').onclick=async()=>{
@@ -2114,7 +2216,7 @@ $('#share').onclick=async()=>{
     const li=a.map((e,i)=>'loss' in e?i:-1).filter(i=>i>=0),keep=new Set([li[0],li.at(-1)]),every=Math.ceil(a.length/400);
     return {n:r.name,c:r.cfg,...(r.state?{}:{x:1}),h:a.filter((e,i)=>a.length<400||i%every===0||!('loss' in e)||keep.has(i)||flag.has(e.step)),g:r.state?.global_step}});
   slim[0]._s={gpu:$('#gpu').value,n:$('#ngpu').value,rate:$('#rate').value,mem:$('#gpumem').value,vs};
-  const url=location.origin+location.pathname+location.search+'#'+btoa(unescape(encodeURIComponent(JSON.stringify(slim))));
+  const url=location.origin+location.pathname+location.search+'#'+await packLink(slim);
   try{history.replaceState(null,'',url)}catch(e){}
   const kb=Math.round(url.length/1024);let copied=false;
   try{await navigator.clipboard.writeText(url);copied=true}catch(e){}
@@ -2162,9 +2264,9 @@ function readout(){const box=$('#rp-readout');
     for(const e of h){if(e.step>step)break;if('loss' in e)lo=e.loss;if('learning_rate' in e)lr=e.learning_rate;if('grad_norm' in e)gn=e.grad_norm}
     const s=summary(r),ef=s.ef,upTo=a=>{let v=null;for(const p of a){if(p.x>step)break;v=p.y}return v};
     const tNow=s.measured?upTo(ef.tpsSeries):s.tps,pNow=ef.peakSeries.length?upTo(ef.peakSeries):null,mNow=ef.mfuSeries.length?upTo(ef.mfuSeries):null;
-    const effLine=s.tps?`<div class="x-live__eff"><span><b>${tNow!=null?Math.round(tNow).toLocaleString():'–'}</b> ${s.tpsUnit}${s.measured?'':' (run average)'}</span>${srcBadge(s)}${pNow!=null?`<span>Peak <b>${gb(pNow)}</b></span>`:''}${mNow!=null?`<span>MFU <b>${mNow.toFixed(1)}%</b></span>`:''}</div>`:'';
+    const effLine=s.tps?`<div class="x-live__eff"><span><b>${tNow!=null?big(tNow):'–'}</b> ${s.tpsUnit}${s.measured?'':' (run average)'}</span>${srcBadge(s)}${pNow!=null?`<span>Peak <b>${gb(pNow)}</b></span>`:''}${mNow!=null?`<span>MFU <b>${mNow.toFixed(1)}%</b></span>`:''}</div>`:'';
     return `<div class="x-live__row"><span class="x-live__name"><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</span>${cell('Loss',fmtN(lo))}${cell('Learning rate',lr==null?'–':fmtLR(lr))}${cell('Grad norm',fmtN(gn))}${effLine}</div>`}).join('');
-  box.innerHTML=`<div><p class="x-readout__label">Step</p><p class="x-readout__step">${step.toLocaleString()}</p><p class="x-readout__of">of ${RP.max.toLocaleString()} · ${Math.round(p)}%</p><div class="x-bar2"><span style="width:${p.toFixed(1)}%"></span></div></div><div class="x-live">${rows}</div>`}
+  box.innerHTML=`<div><p class="x-readout__label">Step</p><p class="x-readout__step">${big(step)}</p><p class="x-readout__of">of ${big(RP.max)} · ${Math.round(p)}%</p><div class="x-bar2"><span style="width:${p.toFixed(1)}%"></span></div></div><div class="x-live">${rows}</div>`}
 function setBtn(){rpBtn.textContent=RP.playing?'❚❚ Pause':'▶ Play';rpBtn.setAttribute('aria-label',RP.playing?'Pause replay':'Play replay')}
 function frame(t){if(!RP.playing)return;const dt=Math.min(100,Math.max(0,t-RP.last));RP.last=t;const prev=RP.cur;
   RP.cur=Math.min(RP.max,RP.cur+RP.max*dt/8000*RP.speed);fire(prev,RP.cur);applyReplay();
@@ -2219,12 +2321,12 @@ function doctor(r){const h=r.state?.log_history||[];const Lh=h.filter(e=>fin(e.l
   if(hc.lossSpikes.length){say(`Loss spiked at ${at(hc.lossSpikes)}; check those batches for outliers or lower the learning rate.`,'bad',1);issues.push(['loss spike',1])}
   const G=h.filter(e=>fin(e.grad_norm));
   if(!hc.gradSpikes.length&&!hc.nan.length&&G.length>=2)say(`Grad norm went from ${fmtN(G[0].grad_norm,2)} to ${fmtN(G.at(-1).grad_norm,2)} with no spikes, so training was stable.`,'good',6);
-  const RA=h.filter(e=>fin(e['rewards/accuracies']));
+  const RA=h.filter(e=>fin(e['rewards/accuracies'])&&e['rewards/accuracies']>=0&&e['rewards/accuracies']<=1);
   if(RA.length){const a=Math.round(RA.at(-1)['rewards/accuracies']*100);
     if(a>=80)say(`Reward accuracy reached ${a}%, the preference signal is being learned.`,'good',2);
     else if(a>=60)say(`Reward accuracy reached ${a}%, so the preference signal is only partly learned; more steps or cleaner pairs may help.`,'warn',2);
     else{say(`Reward accuracy is ${a}%, close to chance, so the preference signal is not being learned.`,'bad',2);issues.push(['reward accuracy under 60%',1])}}
-  if(s.tps){const t=`${Math.round(s.tps).toLocaleString()} ${s.tpsUnit} (${s.measured?'measured by Halo':'estimated from tokens seen'})`;
+  if(s.tps){const t=`${big(s.tps)} ${s.tpsUnit} (${s.measured?'measured by Halo':'estimated from tokens seen'})`;
     if(r.cfg&&c.packing!==true&&!isRL(r))say(`Throughput was ${t}; enabling packing could raise it.`,'warn',4);
     else if(c.packing===true)say(`Throughput was ${t} with packing on.`,'good',7)}
   const ef=s.ef,cap=+$('#gpumem').value||80;
@@ -2263,7 +2365,7 @@ function arena(){const box=$('#arenaout');
   const H=['Learning per $','Loss drop','Best eval loss','Tokens/sec','Cost'];
   box.innerHTML=`<div class="table-wrap"><table><thead><tr><th scope="col">Run</th>${H.map(x=>`<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${rows.map((x,j)=>{const v=[
       x.lpd!=null?(x.lpd>=10?x.lpd.toFixed(1):x.lpd.toFixed(2))+' %/$':'–',x.drop!=null?x.drop.toFixed(1)+'%':'–',f(x.s.bestEval),
-      x.s.tps?`${Math.round(x.s.tps).toLocaleString()}${x.s.tpsUnit==='tok/s per GPU'?' <small>per GPU</small>':' <small>cluster</small>'} ${srcBadge(x.s)}`:'–',x.cost!=null?'$'+x.cost.toFixed(2):'–'];
+      x.s.tps?`${big(x.s.tps)}${x.s.tpsUnit==='tok/s per GPU'?' <small>per GPU</small>':' <small>cluster</small>'} ${srcBadge(x.s)}`:'–',x.cost!=null?'$'+x.cost.toFixed(2):'–'];
     return `<tr${x===top?' class="is-highlight"':''}><th scope="row">${x===top?'<span class="x-trophy" aria-hidden="true">🏆</span>':`${j+1}. `}<span class="x-swatch" style="--c:${col(x.i)};display:inline-block;width:8px;height:8px;margin-right:6px" aria-hidden="true"></span>${esc(x.r.name)}${x===top?'<small>Most efficient run</small>':''}</th>${v.map((c,k)=>`<td data-label="${H[k]}"${k===0?' class="num"':''}>${c}</td>`).join('')}</tr>`}).join('')}</tbody></table></div>`}
 /* ---------- Halo Savings ---------- */
 const VS={trl:{x:3.82,name:'TRL'},mb:{x:3.57,name:'Megatron Bridge'}};let vs='trl';
@@ -2272,7 +2374,7 @@ function saving(r,key){const s=summary(r);if(!s.rt)return null;const v=VS[key],r
 function savings(){const box=$('#saveout'),tot=$('#savetotal'),v=VS[vs];
   const list=runs.map((r,i)=>({r,i,sv:saving(r,vs)})).filter(x=>x.sv);
   if(!list.length){box.innerHTML='<p class="x-sec-empty">Load a run with a train_runtime to see what Halo saved.</p>';tot.innerHTML='';return}
-  box.innerHTML=list.map(({r,i,sv})=>{const s=summary(r),t=s.tps?Math.round(s.tps).toLocaleString():null,tb=s.tps?Math.round(s.tps/v.x).toLocaleString():null;
+  box.innerHTML=list.map(({r,i,sv})=>{const s=summary(r),t=s.tps?big(s.tps):null,tb=s.tps?big(s.tps/v.x):null;
     return `<article class="x-save"><h3><span class="x-swatch" style="--c:${col(i)}" aria-hidden="true"></span>${esc(r.name)}</h3>
     <p class="x-save__fig">~$${sv.saved.toFixed(2)}<small>saved · ${sv.hSaved.toFixed(1)} h</small></p>
     <p>The same run on ${v.name} would take about ${sv.hBase.toFixed(1)} h and cost about $${sv.costBase.toFixed(2)}; Halo saved ~$${sv.saved.toFixed(2)} (${sv.hSaved.toFixed(1)} hours).${t?(s.measured?` Halo measured ${t} ${s.tpsUnit}; at ${v.x}× slower, ${v.name} would reach about ${tb}.`:` Throughput is estimated from tokens seen; turn on enable_efficiency_metrics for a measured figure.`):''}</p>
@@ -2286,7 +2388,11 @@ document.querySelectorAll('[data-vs]').forEach(b=>b.onclick=()=>{vs=b.dataset.vs
   function upd(){q=0;let cur=0;secs.forEach((s,j)=>{if(s&&s.getBoundingClientRect().top<=110)cur=j});
     if(innerHeight+scrollY>=document.documentElement.scrollHeight-4)cur=secs.length-1;if(cur===last)return;last=cur;
     links.forEach((a,j)=>a.setAttribute('aria-current',j===cur?'true':'false'));
-    const a=links[cur];if(bar.scrollWidth>bar.clientWidth)a.scrollIntoView({inline:'nearest',block:'nearest',behavior:'smooth'})}
+    const a=links[cur];if(bar.scrollWidth>bar.clientWidth){
+      /* Scroll only the tab bar. scrollIntoView would also start a page scroll, and in Safari that cancels a smooth page scroll already under way. */
+      const ar=a.getBoundingClientRect(),br=bar.getBoundingClientRect();let dx=0;
+      if(cur===0)dx=-bar.scrollLeft;else if(ar.left<br.left+8)dx=ar.left-br.left-8;else if(ar.right>br.right-8)dx=ar.right-br.right+8;
+      if(dx)bar.scrollTo({left:bar.scrollLeft+dx,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}}
   function fade(){const h=bar.offsetHeight;document.documentElement.style.setProperty('--x-tabs-h',h+'px');
     bar.classList.toggle('is-over',bar.scrollWidth>bar.clientWidth+1&&bar.scrollLeft+bar.clientWidth<bar.scrollWidth-2)}
   links.forEach((a,j)=>a.addEventListener('click',ev=>{const s=secs[j];if(!s)return;ev.preventDefault();
@@ -2294,13 +2400,27 @@ document.querySelectorAll('[data-vs]').forEach(b=>b.onclick=()=>{vs=b.dataset.vs
     scrollTo({top:Math.max(0,y),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}));
   bar.addEventListener('scroll',fade,{passive:true});addEventListener('resize',fade);fade();
   addEventListener('scroll',()=>{if(!q){q=1;requestAnimationFrame(upd)}},{passive:true});upd()})();
-const HASH=location.hash.slice(1),isAnchor=/^[\w-]+$/.test(HASH)&&!!document.getElementById(HASH);
-if(HASH&&!isAnchor){try{const arr=JSON.parse(decodeURIComponent(escape(atob(HASH.replace(/-/g,'+').replace(/_/g,'/')))));if(!Array.isArray(arr))throw new Error('bad link');
+/* ---------- Share links ----------
+   New links are "#z." + base64url of deflate-raw compressed JSON (the browser's built-in CompressionStream, about 8-10x smaller).
+   Browsers without CompressionStream write the older plain base64 JSON form, and both forms still open. */
+const b64u=u8=>{let t='';for(let k=0;k<u8.length;k+=0x8000)t+=String.fromCharCode.apply(null,u8.subarray(k,k+0x8000));return btoa(t).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const unb64=t=>{const bin=atob(t.replace(/-/g,'+').replace(/_/g,'/')),u8=new Uint8Array(bin.length);for(let k=0;k<bin.length;k++)u8[k]=bin.charCodeAt(k);return u8};
+async function packLink(obj){const json=JSON.stringify(obj);
+  if(window.CompressionStream)try{const z=await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();return 'z.'+b64u(new Uint8Array(z))}catch(e){}
+  return btoa(unescape(encodeURIComponent(json)))}
+async function unpackLink(h){
+  if(h.startsWith('z.')){if(!window.DecompressionStream)throw new Error('This browser is too old to open compressed share links.');
+    return JSON.parse(await new Response(new Blob([unb64(h.slice(2))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text())}
+  return JSON.parse(decodeURIComponent(escape(atob(h.replace(/-/g,'+').replace(/_/g,'/')))))}
+const isLinkHash=h=>!!h&&!(/^[\w-]+$/.test(h)&&document.getElementById(h));
+async function openLink(h){try{const arr=await unpackLink(h);if(!Array.isArray(arr))throw new Error('bad link');runs=[];hideMsg();
   /* Cost settings travel with the link (older links have none). */
   const st=arr[0]&&arr[0]._s;if(st&&typeof st==='object'){if(GPUS[st.gpu])$('#gpu').value=st.gpu;['ngpu','rate','gpumem'].forEach((id,j)=>{const v=[st.n,st.rate,st.mem][j];if(v!=null&&isFinite(+v)&&+v>=0)$('#'+id).value=v});
     if(VS[st.vs]){vs=st.vs;document.querySelectorAll('[data-vs]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.vs===vs)))}}
-  arr.forEach(r=>addRun(String(r.n??'run'),r.x||(!(r.h&&r.h.length)&&r.g==null)?null:{global_step:r.g,log_history:Array.isArray(r.h)?r.h:[]},r.c&&typeof r.c==='object'?r.c:null))}
-  catch(e){showMsg('<span class="x-msg__text">This share link could not be read. It may be cut off; ask for the full link, or load the demo runs.</span>','error')}}
-else if(!runs.length)loadDemo();
-render();
+  batching++;try{arr.forEach(r=>{if(r&&typeof r==='object')addRun(String(r.n??'run'),r.x||(!(r.h&&r.h.length)&&r.g==null)?null:{global_step:r.g,log_history:Array.isArray(r.h)?r.h:[]},r.c&&typeof r.c==='object'&&!Array.isArray(r.c)?r.c:null)})}finally{batching--}}
+  catch(e){showMsg(`<span class="x-msg__text">This share link could not be read. ${/too old/.test(e.message)?esc(e.message)+' Open it in a current Chrome, Edge, Firefox or Safari.':'It may be cut off; ask for the full link, or load the demo runs.'}</span>`,'error')}
+  render()}
+/* A share link pasted into a tab that already has the dashboard open only changes the hash, so load it then too. */
+addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(isLinkHash(h))openLink(h)});
+(async()=>{const h=location.hash.slice(1);if(isLinkHash(h))await openLink(h);else{if(!runs.length)loadDemo();render()}})();
 </script></body></html>

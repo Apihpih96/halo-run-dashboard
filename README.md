@@ -53,7 +53,7 @@ flowchart LR
 | **Run Arena** | Leaderboard ranking runs by learning per dollar (% loss drop ÷ cost) |
 | **Run Replay** | Watch training play back step by step, with pop-ups at warmup end, evals, best eval, spikes and NaNs |
 | **Config diff** | Exactly which YAML settings differ between runs |
-| **Share link** | Runs and your cost settings are packed into the URL, so a teammate opens what you see. Runs longer than about 400 logged steps are thinned, keeping the first and last loss and every flagged step |
+| **Share link** | Runs and your cost settings are packed into the URL, compressed with the browser's built-in deflate (the two demo runs come to about 11 KB), so a teammate opens what you see. Runs longer than about 400 logged steps are thinned, keeping the first and last loss and every flagged step. Older uncompressed links still open |
 | **Results card** | A 1200×630 PNG to post on X or LinkedIn |
 
 ## Built with Lovable
